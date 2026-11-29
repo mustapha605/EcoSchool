@@ -42,4 +42,10 @@ public class Submission {
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public LocalDateTime getSubmittedAt() { return submittedAt; }
+    public String getDescription() { return description; }
+    public void setDescription(String description) { this.description = description; }
+    public Double getMetricSaved() { return metricSaved; }
+    public void setMetricSaved(Double metricSaved) { this.metricSaved = metricSaved; }
+    public Long getTeacherId() { return teacherId; }
+    public void setTeacherId(Long teacherId) { this.teacherId = teacherId; }
 }
