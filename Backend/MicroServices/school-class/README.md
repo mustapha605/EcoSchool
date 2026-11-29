@@ -23,7 +23,7 @@ Both instances register under `SCHOOL-CLASS-SERVICE` in the Eureka dashboard at 
 
 | Endpoint | Purpose |
 |---|---|
-| `/actuator/health` | Service health and health component details |
+| `/actuator/health` | Service and database health component details, including the custom `schoolDatabase` indicator |
 | `/actuator/info` | Service name, version, description, and team |
 | `/actuator/metrics` | Available application and JVM metrics |
 
