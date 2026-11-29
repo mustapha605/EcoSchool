@@ -2,36 +2,41 @@
 
 Spring Boot 3.5.0 / Java 17 service managing **Eco-challenges**, **Proof Submissions**, and **Teacher Validations**.
 
-## Eureka Discovery Client (Atelier 2)
+## Eureka Discovery Client & API Gateway (Atelier 2 & 3)
 
-This microservice registers itself as `challenge-service` with a separately running Eureka server.
-The default server URL is `http://localhost:8761/eureka/`; set
-`EUREKA_CLIENT_SERVICEURL_DEFAULTZONE` to override it (for example, when the service runs in Docker).
+This microservice registers itself as `challenge-service` with Eureka server and routes through the Spring Cloud API Gateway.
 
+- Port: `8082`
+- Nom dans Eureka : `CHALLENGE-SERVICE` (`spring.application.name=challenge-service`)
+- Default Eureka URL: `http://localhost:8761/eureka/`
+- API Gateway Port: `8080`
+
+### Démarrage des services
 ```bash
-# Start Eureka Server
+# 1. Démarrer le serveur Eureka
 cd Backend/Infrastructure/eureka-server && ./mvnw.cmd spring-boot:run
 
-# Start Challenge Service
+# 2. Démarrer l'API Gateway
+cd Backend/Infrastructure/api-gateway && ./mvnw.cmd spring-boot:run
+
+# 3. Démarrer le microservice challenge
 cd Backend/MicroServices/challenge && ./mvnw.cmd spring-boot:run
 ```
 
-Once running, `CHALLENGE-SERVICE` appears as UP on the Eureka dashboard at `http://localhost:8761`.
+### Accès direct vs via API Gateway
 
-## Run
-```bash
-./mvnw.cmd spring-boot:run
-```
-- Port: `8082`
-- Swagger UI: http://localhost:8082/swagger-ui.html
-- OpenAPI Docs: http://localhost:8082/v3/api-docs
-- H2 Console: http://localhost:8082/h2
+| Service | Accès direct | Accès via API Gateway |
+|---|---|---|
+| Hello endpoint | `http://localhost:8082/api/challenges/hello` | `http://localhost:8080/challenge-service/api/challenges/hello` ou `http://localhost:8080/challenge/hello` |
+| Swagger UI | `http://localhost:8082/swagger-ui.html` | `http://localhost:8080/challenge-service/swagger-ui.html` |
+| Health Actuator | `http://localhost:8082/actuator/health` | `http://localhost:8080/challenge-service/actuator/health` |
+| Info Actuator | `http://localhost:8082/actuator/info` | `http://localhost:8080/challenge-service/actuator/info` |
 
 ## Endpoints
 | Method | Path | Description |
 |---|---|---|
 | GET | /api/challenges/hello | Hello endpoint (Atelier 1) |
-| GET | /api/challenge/hello | Hello endpoint alias |
+| GET | /api/challenge/hello | Hello endpoint alias (API Gateway) |
 | GET | /api/challenges | List active challenges |
 | POST | /api/challenges | Create a challenge |
 | GET | /api/challenges/{id} | Get challenge details |
