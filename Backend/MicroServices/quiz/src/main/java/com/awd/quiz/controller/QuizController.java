@@ -25,8 +25,8 @@ public class QuizController {
         this.rabbitTemplate = rabbitTemplate;
     }
 
-    @GetMapping("/quizzes/hello")
-    @Operation(summary = "Health check endpoint")
+    @GetMapping({"/quizzes/hello", "/quiz/hello"})
+    @Operation(summary = "Hello endpoint (Atelier Eureka/Observabilite)")
     public ResponseEntity<Map<String, String>> hello() {
         return ResponseEntity.ok(Map.of("message", "hello I'm microservice quiz"));
     }
