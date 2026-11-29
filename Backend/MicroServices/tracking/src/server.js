@@ -44,6 +44,7 @@ async function connectBroker() {
   const connection = await amqp.connect(rabbitUrl); channel = await connection.createChannel();
   await channel.assertExchange('eco.events', 'topic', { durable: true });
 }
+app.get('/api/tracking/hello', (_, res) => res.json({ message: "hello I'm microservice tracking" }));
 app.get('/health', (_, res) => res.json({ status: 'UP' }));
 app.get('/info', (_, res) => {
   const pkg = require('../package.json');

@@ -24,8 +24,8 @@ public class ChallengeController {
         this.service = service;
     }
 
-    @GetMapping("/challenges/hello")
-    @Operation(summary = "Hello endpoint")
+    @GetMapping({"/challenges/hello", "/challenge/hello"})
+    @Operation(summary = "Hello endpoint (Atelier Eureka/Observabilite)")
     public ResponseEntity<Map<String, String>> hello() {
         return ResponseEntity.ok(Map.of("message", "hello I'm microservice challenge"));
     }

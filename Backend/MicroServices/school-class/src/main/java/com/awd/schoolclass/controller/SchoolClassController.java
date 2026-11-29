@@ -26,8 +26,8 @@ public class SchoolClassController {
         this.classRepository = classRepository;
     }
 
-    @GetMapping("/schools/hello")
-    @Operation(summary = "Health check endpoint")
+    @GetMapping({"/schools/hello", "/school-class/hello"})
+    @Operation(summary = "Hello endpoint (Atelier Eureka/Observabilite)")
     public ResponseEntity<Map<String, String>> hello() {
         return ResponseEntity.ok(Map.of("message", "hello I'm microservice school-class"));
     }
