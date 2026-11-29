@@ -12,12 +12,13 @@ public class School {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false)
+    @Column(nullable = false, unique = true)
     private String name;
 
     private String city;
     private String postalCode;
     private String country;
+    @Column(unique = true)
     private String principalEmail;
     private LocalDate registeredAt = LocalDate.now();
 
