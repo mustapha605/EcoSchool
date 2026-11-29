@@ -20,14 +20,20 @@ Scores, badges et classements de la plateforme EcoSchool.
 - Swagger UI : http://localhost:8084/swagger-ui.html
 - Contrat OpenAPI (JSON) : http://localhost:8084/v3/api-docs
 - Test rapide : http://localhost:8084/api/hello
+- Santé (Actuator) : http://localhost:8084/actuator/health · infos : /actuator/info · métriques : /actuator/metrics
 
-## Structure
+## Structure (même organisation que le service Job du cours)
 ```
 database/scoring_db.sql
-src/main/java/tn/esprit/ecoschool/scoring
-├── common/config        OpenApiConfig, ApiDocs
-├── common/exception     GlobalExceptionHandler, ResourceNotFoundException, ConflictException, BadRequestException
-├── controller/  dto/  entity/  mapper/  repository/  service/
+src/main/java/com/awd/scoring
+├── config/        OpenApiConfig
+├── controller/    BadgeController, PupilBadgeController, ScoreEntryController, ScoringController
+├── dto/           records Request / Response
+├── entity/        Badge, PupilBadge, ScoreEntry, SourceType
+├── exception/     GlobalExceptionHandler, ResourceNotFoundException, ConflictException, BadRequestException
+├── mapper/        ScoringMapper (méthodes statiques entité <-> DTO)
+├── repository/    BadgeRepository, PupilBadgeRepository, ScoreEntryRepository
+├── service/       BadgeService, PupilBadgeService, ScoreEntryService
 └── ScoringApplication.java
 ```
 
@@ -59,3 +65,25 @@ src/main/java/tn/esprit/ecoschool/scoring
 - URI sans version (`/api/...`), comme l'API JobBoard du cours
 
 Toutes les erreurs sont au format Problem Details (RFC 9457) : 400, 404, 409.
+
+## Workshop chapitre 4 — Service Discovery (Eureka) et observabilité (Actuator)
+
+MS4 s'enregistre dans Eureka sous le nom logique **`SCORING-SERVICE`** (`spring.application.name=scoring-service`).
+
+### Lancer
+1. Démarrer le serveur Eureka (`Backend/Infrastructure/eureka-server`, port 8761) puis ouvrir http://localhost:8761
+2. Démarrer MySQL, puis MS4 : il apparaît dans le dashboard en moins de 30 s (`scoring-service:8084`)
+3. Deuxième instance sur un autre port : dans IntelliJ, dupliquer la configuration de lancement et ajouter
+   la variable d'environnement `PORT=8094` (ou `mvn spring-boot:run -Dspring-boot.run.arguments=--server.port=8094`).
+   Le dashboard affiche alors 2 instances : `scoring-service:8084` et `scoring-service:8094`
+
+### Routage dynamique (aucune URL codée en dur)
+MS4 est enregistré dans Eureka par son **nom** (`scoring-service`), pas par une adresse IP.
+Les autres composants le trouvent par ce nom ; Eureka leur donne la liste des instances `UP`.
+Avec la gateway de la branche `main` (`discovery.locator.enabled=true`) :
+`http://localhost:8080/scoring-service/api/hello`. En rappelant plusieurs fois, le champ `instance`
+alterne entre `scoring-service:8084` et `scoring-service:8094` (round robin).
+
+### Santé publiée dans Eureka
+`eureka.client.healthcheck.enabled=true` : si MySQL est arrêté, `/actuator/health` passe à `DOWN` (composant `db`)
+et, après environ 30 s, l'instance apparaît `DOWN` dans le dashboard : elle n'est plus proposée aux autres services.
