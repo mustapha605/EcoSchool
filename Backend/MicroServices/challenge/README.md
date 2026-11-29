@@ -2,6 +2,22 @@
 
 Spring Boot 3.5.0 / Java 17 service managing **Eco-challenges**, **Proof Submissions**, and **Teacher Validations**.
 
+## Eureka Discovery Client (Atelier 2)
+
+This microservice registers itself as `challenge-service` with a separately running Eureka server.
+The default server URL is `http://localhost:8761/eureka/`; set
+`EUREKA_CLIENT_SERVICEURL_DEFAULTZONE` to override it (for example, when the service runs in Docker).
+
+```bash
+# Start Eureka Server
+cd Backend/Infrastructure/eureka-server && ./mvnw.cmd spring-boot:run
+
+# Start Challenge Service
+cd Backend/MicroServices/challenge && ./mvnw.cmd spring-boot:run
+```
+
+Once running, `CHALLENGE-SERVICE` appears as UP on the Eureka dashboard at `http://localhost:8761`.
+
 ## Run
 ```bash
 ./mvnw.cmd spring-boot:run
