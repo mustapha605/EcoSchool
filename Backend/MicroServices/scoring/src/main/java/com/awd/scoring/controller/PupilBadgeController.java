@@ -19,8 +19,8 @@ import java.net.URI;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/pupils/{pupilId}/badges")
-@Tag(name = "Pupil badges", description = "Badges earned by a pupil (most are given automatically by POST /api/score-entries)")
+@RequestMapping("/api/scoring/pupils/{pupilId}/badges")
+@Tag(name = "Pupil badges", description = "Badges earned by a pupil (most are given automatically by POST /api/scoring/score-entries)")
 public class PupilBadgeController {
 
     private final PupilBadgeService pupilBadgeService;

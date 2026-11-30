@@ -20,7 +20,7 @@ import java.net.URI;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/badges")
+@RequestMapping("/api/scoring/badges")
 @Tag(name = "Badges", description = "Manage the badge catalogue (requiredPoints > 0: given automatically, 0: manual badge)")
 public class BadgeController {
 

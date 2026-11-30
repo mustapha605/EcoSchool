@@ -11,6 +11,8 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.*;
@@ -19,9 +21,11 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api")
+@RequestMapping("/api/scoring")
 @Tag(name = "Scores and leaderboards", description = "Read only, computed from the score entries")
 public class ScoringController {
+
+    private static final Logger log = LoggerFactory.getLogger(ScoringController.class);
 
     private final ScoreEntryService scoreEntryService;
     private final String instanceId;
@@ -33,8 +37,10 @@ public class ScoringController {
     }
 
     @GetMapping("/hello")
-    @Operation(summary = "Service status", description = "instance shows which instance answered (useful with several instances).")
+    @Operation(summary = "Service status", description = "instance shows which instance answered: "
+            + "call it several times through the gateway to see the load balancing.")
     public Map<String, String> hello() {
+        log.info("GET /api/scoring/hello served by instance {}", instanceId);
         return Map.of("service", "scoring-service", "status", "UP", "instance", instanceId);
     }
 

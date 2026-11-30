@@ -20,7 +20,7 @@ public class OpenApiConfig {
                         .version("1.0.0")
                         .description("REST API to manage the points, badges and leaderboards of EcoSchool. "
                                 + "pupilId and classId belong to MS1 (school-class): MS4 only stores their ids. "
-                                + "MS2 (challenge) and MS3 (quiz) record points with POST /api/score-entries; "
+                                + "MS2 (challenge) and MS3 (quiz) record points with POST /api/scoring/score-entries; "
                                 + "the badges reached by the pupil's new total are then awarded automatically. "
                                 + "Errors are returned in Problem Details format (400, 404, 409)."))
                 .servers(List.of(new Server().url("http://localhost:" + port).description("Local")));

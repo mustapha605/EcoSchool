@@ -20,7 +20,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import java.net.URI;
 
 @RestController
-@RequestMapping("/api/score-entries")
+@RequestMapping("/api/scoring/score-entries")
 @Tag(name = "Score entries", description = "History of points (no PUT/PATCH: an entry is never modified, "
         + "delete it and record a new one to fix a mistake)")
 public class ScoreEntryController {
