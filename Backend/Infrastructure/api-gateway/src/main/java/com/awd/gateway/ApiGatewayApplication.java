@@ -17,9 +17,19 @@ public class ApiGatewayApplication {
 
     @Bean
     public RouteLocator gatewayRoutes(RouteLocatorBuilder builder) {
+        // EUREKA + Gateway
+        // roundRobin: LoadBalancer
         return builder.routes()
-                .route("quiz-service", r -> r.path("/api/quizzes/**")
+                .route("challenge-service", r -> r.path("/api/challenges/**", "/api/challenge/**")
+                        .uri("lb://CHALLENGE-SERVICE"))
+                .route("school-class-service", r -> r.path("/api/schools/**", "/api/classes/**", "/api/pupils/**")
+                        .uri("lb://SCHOOL-CLASS-SERVICE"))
+                .route("quiz-service", r -> r.path("/api/quizzes/**", "/api/quiz/**")
                         .uri("lb://QUIZ-SERVICE"))
+                .route("ms4-scoring", r -> r.path("/api/scoring/**")
+                        .uri("lb://MS4-SCORING"))
+                .route("user-service", r -> r.path("/api/users/**")
+                        .uri("lb://USER-SERVICE"))
                 .build();
     }
 }
