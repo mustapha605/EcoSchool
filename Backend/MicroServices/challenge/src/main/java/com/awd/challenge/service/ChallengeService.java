@@ -1,7 +1,10 @@
 package com.awd.challenge.service;
 
+import com.awd.challenge.config.RabbitConfig;
+import com.awd.challenge.dto.SubmissionReviewedEvent;
 import com.awd.challenge.entity.Challenge;
 import com.awd.challenge.entity.Submission;
+import com.awd.challenge.feignClient.SchoolClassClient;
 import com.awd.challenge.repository.ChallengeRepository;
 import com.awd.challenge.repository.SubmissionRepository;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -19,13 +22,16 @@ public class ChallengeService {
     private final ChallengeRepository repository;
     private final SubmissionRepository submissionRepository;
     private final RabbitTemplate rabbitTemplate;
+    private final SchoolClassClient schoolClassClient;
 
     public ChallengeService(ChallengeRepository repository,
                             SubmissionRepository submissionRepository,
-                            RabbitTemplate rabbitTemplate) {
+                            RabbitTemplate rabbitTemplate,
+                            SchoolClassClient schoolClassClient) {
         this.repository = repository;
         this.submissionRepository = submissionRepository;
         this.rabbitTemplate = rabbitTemplate;
+        this.schoolClassClient = schoolClassClient;
     }
 
     public List<Challenge> findAll() {
@@ -56,6 +62,12 @@ public class ChallengeService {
     @Transactional
     public Submission submit(Long challengeId, Submission s) {
         findById(challengeId); // 404 si le challenge n'existe pas
+        if (s.getClassId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "classId est obligatoire");
+        }
+        // Vérification synchrone via OpenFeign + Eureka que la classe existe dans SCHOOL-CLASS-SERVICE
+        schoolClassClient.findById(s.getClassId());
+
         s.setChallengeId(challengeId);
         s.setStatus("PENDING");
         return submissionRepository.save(s);
@@ -65,12 +77,26 @@ public class ChallengeService {
     public Submission review(Long submissionId, boolean approved, Long teacherId) {
         Submission s = submissionRepository.findById(submissionId).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "Submission introuvable"));
+        Challenge challenge = findById(s.getChallengeId());
         s.setStatus(approved ? "APPROVED" : "REJECTED");
         s.setTeacherId(teacherId);
         Submission saved = submissionRepository.save(s);
-        rabbitTemplate.convertAndSend("eco.events",
+
+        int points = approved && challenge.getTargetPoints() != null ? challenge.getTargetPoints() : 0;
+        SubmissionReviewedEvent event = new SubmissionReviewedEvent(
+                saved.getId(),
+                saved.getChallengeId(),
+                saved.getClassId(),
+                saved.getPupilId(),
+                saved.getTeacherId(),
+                points,
+                saved.getStatus()
+        );
+        rabbitTemplate.convertAndSend(
+                RabbitConfig.EXCHANGE_NAME,
                 "submission." + saved.getStatus().toLowerCase(),
-                Map.of("submissionId", saved.getId(), "challengeId", saved.getChallengeId()));
+                event
+        );
         return saved;
     }
 }
