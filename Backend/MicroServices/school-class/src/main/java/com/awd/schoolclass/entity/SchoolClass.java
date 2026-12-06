@@ -18,6 +18,10 @@ public class SchoolClass {
     private String gradeLevel;
     private String academicYear;
 
+    private String teacherId;
+
+    private String teacherEmail;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "school_id")
     @JsonIgnore
@@ -42,6 +46,10 @@ public class SchoolClass {
     public void setGradeLevel(String gradeLevel) { this.gradeLevel = gradeLevel; }
     public String getAcademicYear() { return academicYear; }
     public void setAcademicYear(String academicYear) { this.academicYear = academicYear; }
+    public String getTeacherId() { return teacherId; }
+    public void setTeacherId(String teacherId) { this.teacherId = teacherId; }
+    public String getTeacherEmail() { return teacherEmail; }
+    public void setTeacherEmail(String teacherEmail) { this.teacherEmail = teacherEmail; }
     public School getSchool() { return school; }
     public void setSchool(School school) { this.school = school; }
     public List<Pupil> getPupils() { return pupils; }

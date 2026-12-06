@@ -6,7 +6,7 @@ Spring Boot 3.5 / Java 17 service that owns schools, classes, and pupils. Its RE
 
 - Owns its relational data store. Local runs use in-memory H2; Docker Compose points the service to its MySQL 8 container.
 - Registers as `school-class-service` with Eureka and reports health through Actuator.
-- Exposes REST and OpenAPI/Swagger contracts. It does not publish RabbitMQ events in this service scope.
+- Exposes REST and OpenAPI/Swagger contracts, validates teacher assignments through user-service, and publishes enrollment events through RabbitMQ.
 
 ## Run
 
@@ -37,6 +37,7 @@ Both instances register under `SCHOOL-CLASS-SERVICE` in the Eureka dashboard at 
 | POST | `/api/classes` | Create a class for an existing school | `201`, `400`, `404` |
 | GET | `/api/classes/{id}` | Get class data for synchronous service calls | `200`, `404` |
 | POST | `/api/classes/{id}/pupils` | Enroll a pupil in a class | `201`, `400`, `404`, `409` |
+| PUT | `/api/classes/{id}/teacher` | Assign a teacher after synchronous user and role validation | `200`, `400`, `404`, `503` |
 | GET | `/api/pupils/{id}` | Get pupil data for synchronous service calls | `200`, `404` |
 
 School creation example:
@@ -73,6 +74,26 @@ Pupil enrollment example (`POST /api/classes/1/pupils`):
 ```
 
 Invalid request fields return `400`, missing schools/classes/pupils return `404`, and duplicate school names, principal emails, or pupil emails return `409`.
+
+Teacher assignment accepts `{ "teacherId": "<Keycloak user UUID>" }`. The service calls `GET /api/users/{id}` on the Eureka service `user-service`, forwarding the incoming bearer token. The user response must include `id`, `email`, and `roles`; assignment is rejected with `400` unless `roles` contains `TEACHER`. User-service `404` is returned as `404`; connectivity or server failures return `503`.
+
+Successful enrollment publishes a JSON event to the durable topic exchange `eco.events` with routing key `school.pupil.enrolled`:
+
+```json
+{
+  "eventType": "PUPIL_ENROLLED",
+  "pupilId": 12,
+  "pupilName": "Sara Ben Ali",
+  "pupilEmail": "sara@school.tn",
+  "classId": 5,
+  "className": "6A",
+  "teacherId": "keycloak-uuid",
+  "teacherEmail": "prof@school.tn",
+  "occurredAt": "2026-11-30T15:20:00Z"
+}
+```
+
+For deployment, set `RABBITMQ_HOST` to the broker hostname (defaults to `localhost` locally). Compose wiring is not present in this checkout; the root compose file should provide that variable and start RabbitMQ before school-class. The notification service should bind a durable queue to `eco.events` with `#` or `school.pupil.enrolled` and consume this payload.
 
 ## Eureka and Actuator
 

@@ -1,6 +1,7 @@
 package com.awd.schoolclass.controller;
 
 import com.awd.schoolclass.dto.ClassRequest;
+import com.awd.schoolclass.dto.AssignTeacherRequest;
 import com.awd.schoolclass.dto.ClassResponse;
 import com.awd.schoolclass.dto.PupilRequest;
 import com.awd.schoolclass.dto.PupilResponse;
@@ -83,6 +84,13 @@ public class SchoolClassController {
     @Operation(summary = "Get class details by ID for synchronous calls from other services")
     public ClassResponse getClassById(@PathVariable @Positive Long id) {
         return schoolClassService.getClassById(id);
+    }
+
+    @PutMapping("/classes/{id}/teacher")
+    @Operation(summary = "Assign a Keycloak teacher to a class")
+    public ClassResponse assignTeacher(@PathVariable @Positive Long id,
+                                       @Valid @RequestBody AssignTeacherRequest request) {
+        return schoolClassService.assignTeacher(id, request.teacherId());
     }
 
     @PostMapping("/classes/{id}/pupils")

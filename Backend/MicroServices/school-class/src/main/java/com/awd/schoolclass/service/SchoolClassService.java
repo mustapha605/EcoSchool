@@ -4,16 +4,23 @@ import com.awd.schoolclass.dto.ClassRequest;
 import com.awd.schoolclass.dto.ClassResponse;
 import com.awd.schoolclass.dto.PupilRequest;
 import com.awd.schoolclass.dto.PupilResponse;
+import com.awd.schoolclass.client.UserClient;
+import com.awd.schoolclass.client.UserResponse;
+import com.awd.schoolclass.event.PupilEnrolledEvent;
 import com.awd.schoolclass.entity.Pupil;
 import com.awd.schoolclass.entity.School;
 import com.awd.schoolclass.entity.SchoolClass;
 import com.awd.schoolclass.exception.ConflictException;
 import com.awd.schoolclass.exception.ResourceNotFoundException;
+import com.awd.schoolclass.exception.ServiceUnavailableException;
 import com.awd.schoolclass.repository.PupilRepository;
 import com.awd.schoolclass.repository.SchoolClassRepository;
 import com.awd.schoolclass.repository.SchoolRepository;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.cloud.client.circuitbreaker.CircuitBreakerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import feign.FeignException;
 
 import java.util.List;
 import java.util.Locale;
@@ -24,13 +31,22 @@ public class SchoolClassService {
     private final SchoolClassRepository schoolClassRepository;
     private final SchoolRepository schoolRepository;
     private final PupilRepository pupilRepository;
+    private final UserClient userClient;
+    private final CircuitBreakerFactory<?, ?> circuitBreakerFactory;
+    private final RabbitTemplate rabbitTemplate;
 
     public SchoolClassService(SchoolClassRepository schoolClassRepository,
                               SchoolRepository schoolRepository,
-                              PupilRepository pupilRepository) {
+                              PupilRepository pupilRepository,
+                              UserClient userClient,
+                              CircuitBreakerFactory<?, ?> circuitBreakerFactory,
+                              RabbitTemplate rabbitTemplate) {
         this.schoolClassRepository = schoolClassRepository;
         this.schoolRepository = schoolRepository;
         this.pupilRepository = pupilRepository;
+        this.userClient = userClient;
+        this.circuitBreakerFactory = circuitBreakerFactory;
+        this.rabbitTemplate = rabbitTemplate;
     }
 
     @Transactional(readOnly = true)
@@ -68,7 +84,42 @@ public class SchoolClassService {
         }
 
         Pupil pupil = new Pupil(request.firstName().trim(), request.lastName().trim(), email, schoolClass);
-        return toResponse(pupilRepository.save(pupil));
+        Pupil saved = pupilRepository.save(pupil);
+        PupilResponse response = toResponse(saved);
+        SchoolClass enrolledClass = saved.getSchoolClass();
+        String pupilName = saved.getFirstName() + " " + saved.getLastName();
+        PupilEnrolledEvent event = new PupilEnrolledEvent("PUPIL_ENROLLED", saved.getId(), pupilName,
+                saved.getEmail(), enrolledClass.getId(), enrolledClass.getName(), enrolledClass.getTeacherId(),
+                enrolledClass.getTeacherEmail(), java.time.Instant.now());
+        rabbitTemplate.convertAndSend("eco.events", "school.pupil.enrolled", event);
+        return response;
+    }
+
+    @Transactional
+    public ClassResponse assignTeacher(Long classId, String teacherId) {
+        SchoolClass schoolClass = schoolClassRepository.findById(classId)
+                .orElseThrow(() -> new ResourceNotFoundException("Class " + classId + " was not found"));
+        UserResponse user;
+        try {
+            user = circuitBreakerFactory.create("user-service").run(() -> userClient.getUser(teacherId),
+                    failure -> {
+                        if (failure instanceof FeignException feign && feign.status() == 404) {
+                            throw new ResourceNotFoundException("User " + teacherId + " was not found");
+                        }
+                        throw new ServiceUnavailableException("User service is unavailable", failure);
+                    });
+        } catch (FeignException exception) {
+            if (exception.status() == 404) {
+                throw new ResourceNotFoundException("User " + teacherId + " was not found");
+            }
+            throw new ServiceUnavailableException("User service is unavailable", exception);
+        }
+        if (user.roles() == null || !user.roles().contains("TEACHER")) {
+            throw new IllegalArgumentException("User " + teacherId + " is not a TEACHER");
+        }
+        schoolClass.setTeacherId(user.id());
+        schoolClass.setTeacherEmail(user.email());
+        return toResponse(schoolClass);
     }
 
     @Transactional(readOnly = true)
@@ -80,7 +131,8 @@ public class SchoolClassService {
 
     private ClassResponse toResponse(SchoolClass schoolClass) {
         return new ClassResponse(schoolClass.getId(), schoolClass.getName(), schoolClass.getGradeLevel(),
-                schoolClass.getAcademicYear(), schoolClass.getSchool().getId(), schoolClass.getPupils().size());
+                schoolClass.getAcademicYear(), schoolClass.getSchool().getId(), schoolClass.getTeacherId(),
+                schoolClass.getTeacherEmail(), schoolClass.getPupils().size());
     }
 
     private PupilResponse toResponse(Pupil pupil) {

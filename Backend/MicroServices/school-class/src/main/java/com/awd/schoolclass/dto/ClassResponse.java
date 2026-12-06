@@ -6,5 +6,7 @@ public record ClassResponse(
         String gradeLevel,
         String academicYear,
         Long schoolId,
+        String teacherId,
+        String teacherEmail,
         int pupilCount) {
 }
