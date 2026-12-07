@@ -1,5 +1,7 @@
 package com.awd.scoring.exception;
 
+import feign.FeignException;
+import feign.codec.DecodeException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -56,6 +58,32 @@ public class GlobalExceptionHandler {
     public ProblemDetail handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
         return problem(HttpStatus.BAD_REQUEST, "Invalid parameter",
                 "Parameter '" + ex.getName() + "' has an invalid value: " + ex.getValue());
+    }
+
+    // ---------- Errors of the OpenFeign calls to MS2 (from the most precise to the most general) ----------
+
+    /** MS2 answered 404: the challenge does not exist. */
+    @ExceptionHandler(FeignException.NotFound.class)
+    public ProblemDetail handleRemoteNotFound(FeignException.NotFound ex) {
+        return problem(HttpStatus.NOT_FOUND, "Resource not found", "Challenge not found in CHALLENGE-SERVICE");
+    }
+
+    /** MS2 answered, but its JSON cannot be converted into ChallengeDto. */
+    @ExceptionHandler(DecodeException.class)
+    public ProblemDetail handleRemoteDecode(DecodeException ex) {
+        return problem(HttpStatus.BAD_GATEWAY, "Bad gateway", "Unreadable response from CHALLENGE-SERVICE");
+    }
+
+    /** Any other Feign error: MS2 stopped, missing from Eureka, timeout, 5xx... */
+    @ExceptionHandler(FeignException.class)
+    public ProblemDetail handleRemoteError(FeignException ex) {
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "Service unavailable", "CHALLENGE-SERVICE unavailable");
+    }
+
+    /** Thrown by ChallengeClientFallbackFactory (circuit breaker). */
+    @ExceptionHandler(ServiceUnavailableException.class)
+    public ProblemDetail handleServiceUnavailable(ServiceUnavailableException ex) {
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "Service unavailable", ex.getMessage());
     }
 
     private ProblemDetail problem(HttpStatus status, String title, String detail) {

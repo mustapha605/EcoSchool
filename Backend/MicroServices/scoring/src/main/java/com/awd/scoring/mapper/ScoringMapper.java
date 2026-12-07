@@ -9,12 +9,16 @@ import com.awd.scoring.dto.ScoreEntryResponse;
 import com.awd.scoring.entity.Badge;
 import com.awd.scoring.entity.PupilBadge;
 import com.awd.scoring.entity.ScoreEntry;
+import com.awd.scoring.entity.SourceType;
 import org.springframework.data.domain.Page;
 
 import java.time.LocalDateTime;
 
 /** Converts between entities and DTOs. */
 public final class ScoringMapper {
+
+    /** sourceId of the points given for an approved MS2 submission: "submission-" + submissionId. */
+    public static final String SUBMISSION_SOURCE_PREFIX = "submission-";
 
     private ScoringMapper() {
     }
@@ -53,6 +57,16 @@ public final class ScoringMapper {
         LocalDateTime createdAt = request.createdAt() != null ? request.createdAt() : LocalDateTime.now();
         return new ScoreEntry(request.pupilId().trim(), request.classId().trim(), request.sourceType(),
                 request.sourceId().trim(), request.points(), createdAt);
+    }
+
+    /**
+     * Points of an approved MS2 submission. Used by the synchronous scenario (OpenFeign) and by the
+     * asynchronous one (RabbitMQ): same sourceId "submission-{id}", so a submission is never paid twice.
+     */
+    public static ScoreEntryRequest toSubmissionScoreEntry(String pupilId, String classId,
+                                                           Long submissionId, Integer points) {
+        return new ScoreEntryRequest(pupilId, classId, SourceType.SUBMISSION,
+                SUBMISSION_SOURCE_PREFIX + submissionId, points, null);
     }
 
     public static ScoreEntryResponse toResponse(ScoreEntry entry) {
