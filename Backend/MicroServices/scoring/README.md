@@ -26,14 +26,18 @@ Scores, badges et classements de la plateforme EcoSchool.
 ```
 database/scoring_db.sql
 src/main/java/com/awd/scoring
-├── config/        OpenApiConfig
-├── controller/    BadgeController, PupilBadgeController, ScoreEntryController, ScoringController
-├── dto/           records Request / Response
+├── config/        OpenApiConfig, RabbitConfig
+├── controller/    BadgeController, PupilBadgeController, ScoreEntryController, ScoringController,
+│                  ChallengeRewardController
+├── dto/           records Request / Response, ChallengeDto, SubmissionApprovedEvent
 ├── entity/        Badge, PupilBadge, ScoreEntry, SourceType
-├── exception/     GlobalExceptionHandler, ResourceNotFoundException, ConflictException, BadRequestException
+├── exception/     GlobalExceptionHandler, ResourceNotFoundException, ConflictException, BadRequestException,
+│                  ServiceUnavailableException
+├── feignClient/   ChallengeClient (OpenFeign -> CHALLENGE-SERVICE), ChallengeClientFallbackFactory
 ├── mapper/        ScoringMapper (méthodes statiques entité <-> DTO)
+├── messaging/     SubmissionApprovedListener (@RabbitListener)
 ├── repository/    BadgeRepository, PupilBadgeRepository, ScoreEntryRepository
-├── service/       BadgeService, PupilBadgeService, ScoreEntryService
+├── service/       BadgeService, PupilBadgeService, ScoreEntryService, ChallengeRewardService
 └── ScoringApplication.java
 ```
 
@@ -54,6 +58,8 @@ src/main/java/com/awd/scoring
 | GET | /api/scoring/classes/leaderboard | Classement des classes |
 | GET | /api/scoring/classes/{classId}/leaderboard | Classement des élèves d'une classe |
 | GET | /api/scoring/leaderboard?classId= | Classement global des élèves |
+| POST | /api/scoring/challenge-rewards | Récompenser une soumission approuvée (challenge lu dans MS2 avec OpenFeign) |
+| GET | /api/scoring/challenges/{challengeId} | Lire un challenge dans MS2 avec OpenFeign |
 
 ## Règles métier
 - Un même événement (`sourceType` + `sourceId`) n'est compté qu'une fois → 409
@@ -114,3 +120,157 @@ Toutes les routes de MS4 commencent par `/api/scoring`, donc une seule route suf
 | Dépendance | Aucune | Eureka doit être démarré |
 | Usage | Test rapide, service externe à adresse fixe | Microservices qui bougent ou montent en charge |
 
+## Workshop chapitre 6 : communication synchrone (OpenFeign) et asynchrone (RabbitMQ) avec MS2 challenge
+
+MS4 est le **consommateur**, MS2 challenge (`CHALLENGE-SERVICE` dans Eureka, port 8082) est le **fournisseur**.
+MS2 n'est pas modifié. Même logique que `canditature-finale` du cours (branche `Chapter_06`) :
+appel par le nom Eureka, règles métier 404 / 409, seuls des identifiants sont stockés, réponse enrichie.
+
+### Scénario 1 — synchrone avec OpenFeign
+`POST /api/scoring/challenge-rewards` (`ChallengeRewardService.reward`) :
+1. `ChallengeClient.findById(challengeId)` appelle `GET /api/challenges/{id}` de MS2.
+   `@FeignClient(name = "CHALLENGE-SERVICE")` : **aucune URL**, Eureka + Spring Cloud LoadBalancer choisissent l'instance
+2. Challenge inconnu dans MS2 → **404** ; `status` différent de `ACTIVE` → **409** `Challenge X is not active` ;
+   `targetPoints` absent ou ≤ 0 → **409** `Challenge X gives no points`
+3. `ScoreEntryService.create` enregistre `targetPoints` points (`sourceType = SUBMISSION`, `sourceId = submission-{submissionId}`) :
+   même soumission deux fois → **409** ; les badges atteints sont attribués automatiquement
+4. Réponse **201** enrichie : `scoreEntry` (donnée locale) + `challenge` (donnée de MS2) + `pupilTotalPoints`
+
+MS4 ne stocke que des identifiants : le challenge n'est jamais copié en base.
+Le service n'est pas `@Transactional` : aucune transaction n'est ouverte pendant l'appel réseau.
+
+`GET /api/scoring/challenges/{challengeId}` renvoie simplement le challenge lu dans MS2 (comme `getJob` du cours).
+
+**Erreurs Feign** (`GlobalExceptionHandler`, Problem Details) :
+
+| Cas | Statut |
+|---|---|
+| MS2 répond 404 (`FeignException.NotFound`) | 404 `Challenge not found in CHALLENGE-SERVICE` |
+| Réponse de MS2 illisible (`DecodeException`) | 502 `Unreadable response from CHALLENGE-SERVICE` |
+| MS2 arrêté, absent d'Eureka, timeout, 5xx (autre `FeignException`) | 503 `CHALLENGE-SERVICE unavailable` |
+| Circuit breaker (fallback) | 503 `CHALLENGE-SERVICE unavailable, try again later` |
+
+**Timeouts** : connexion 2 s, lecture 3 s (`spring.cloud.openfeign.client.config.CHALLENGE-SERVICE.*`).
+Les logs Feign (`BASIC`) affichent méthode, URL, statut et durée de chaque appel.
+
+**Circuit breaker** (Resilience4j, `spring.cloud.openfeign.circuitbreaker.enabled=true`) : fenêtre de 10 appels,
+50 % d'échecs → circuit `OPEN` pendant 10 s (MS2 n'est plus appelé, réponse 503 immédiate), puis `HALF_OPEN` (3 appels de test).
+`ChallengeClientFallbackFactory` ne masque pas les vraies réponses de MS2 : un 404 est relancé (reste un 404, et ne compte
+pas comme un échec du circuit), une réponse illisible reste un 502 ; tout le reste devient un 503 clair.
+
+### Scénario 2 — asynchrone avec RabbitMQ
+Quand un enseignant valide une soumission (`PATCH /api/submissions/{id}/review?approved=true&teacherId=..` sur MS2),
+MS2 publie un `SubmissionReviewedEvent` sur l'exchange topic `eco.events` avec la clé `submission.approved`.
+
+- `RabbitConfig` déclare l'exchange `eco.events` (même déclaration que MS2), la file durable `scoring.submission-approved`
+  et sa liaison avec la clé `submission.approved`
+- Le convertisseur JSON utilise `TypePrecedence.INFERRED` : l'en-tête `__TypeId__` de MS2
+  (`com.awd.challenge.dto.SubmissionReviewedEvent`, classe absente de MS4) est ignoré, le JSON est converti en
+  `SubmissionApprovedEvent` (type du paramètre du listener)
+- `SubmissionApprovedListener` ignore (log) un événement sans `pupilId` / `classId` / `submissionId` ou sans points,
+  sinon il enregistre les points avec `ScoreEntryService.create`. Aucun appel Feign : l'événement contient déjà tout
+- Un 409 (`ConflictException`) = soumission déjà comptée (message reçu deux fois, ou déjà récompensée en synchrone) :
+  log `INFO`, l'exception n'est pas relancée, donc le message n'est pas renvoyé en boucle
+
+**Pas de double paiement** : les deux scénarios utilisent le même `sourceId = submission-{submissionId}`
+(`ScoringMapper.toSubmissionScoreEntry`). Une soumission n'est payée qu'une fois, en synchrone ou en asynchrone.
+
+### Synchrone ou asynchrone ?
+| | OpenFeign (synchrone) | RabbitMQ (asynchrone) |
+|---|---|---|
+| Qui déclenche | Un client appelle MS4, MS4 appelle MS2 | MS2 publie un événement, MS4 le consomme |
+| MS2 doit être démarré | Oui, sinon 503 | Non : les messages attendent dans la file durable |
+| Réponse | Immédiate et enrichie (challenge + total) | Aucune réponse à l'émetteur |
+| Gestion des pannes | Timeouts + circuit breaker | File durable, traitement idempotent (409 ignoré) |
+
+### Scénarios de test (Postman)
+Toutes les requêtes MS4 se font sur `http://localhost:8084/api/scoring/...` **ou** par la gateway sur
+`http://localhost:8080/api/scoring/...` (même chemin, route `lb://SCORING-SERVICE`).
+
+**Prérequis** : MySQL (script `database/scoring_db.sql` exécuté), RabbitMQ
+(`docker run -d --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:3-management`, console http://localhost:15672,
+`guest` / `guest`), Eureka (8761), MS1 school-class (MS2 vérifie la classe à chaque soumission), MS2 challenge (8082), MS4 (8084), gateway (8080).
+Variables possibles : `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`.
+Attention : si RabbitMQ est arrêté, `/actuator/health` de MS4 passe à `DOWN` (composant `rabbit`), donc MS4 apparaît `DOWN` dans Eureka.
+
+#### 1. Succès synchrone → 201
+1. Créer un challenge `ACTIVE` dans MS2 : `POST http://localhost:8082/api/challenges`
+   ```json
+   {"title":"Zero waste week","description":"No plastic","category":"WASTE","targetPoints":50}
+   ```
+   (le `status` vaut `ACTIVE` par défaut ; l'`id` renvoyé est 1 sur une base vide)
+2. Vérifier la lecture par Feign : `GET /api/scoring/challenges/1` → 200 avec le challenge lu dans MS2
+3. `POST /api/scoring/challenge-rewards`
+   ```json
+   {"pupilId":"3","classId":"1","challengeId":1,"submissionId":12}
+   ```
+   → **201**, header `Location: .../api/scoring/score-entries/{id}`, corps :
+   `scoreEntry` (`sourceType` `SUBMISSION`, `sourceId` `submission-12`, `points` 50), `challenge` (lu dans MS2)
+   et `pupilTotalPoints` = **80** (30 points de test + 50)
+4. L'élève 3 passe 50 points : `GET /api/scoring/pupils/3/badges` contient maintenant `ECO_STARTER` (attribution automatique)
+5. Console MS4 :
+   ```
+   LoadBalancer chose CHALLENGE-SERVICE -> 192.168.x.x:8082 (instance challenge-service:8082)
+   [ChallengeClient#findById] ---> GET http://CHALLENGE-SERVICE/api/challenges/1 HTTP/1.1
+   [ChallengeClient#findById] <--- HTTP/1.1 200 (35ms)
+   ```
+
+#### 2. Challenge inexistant → 404
+`POST /api/scoring/challenge-rewards` avec `"challengeId":999` (ou `GET /api/scoring/challenges/999`)
+→ **404** Problem Details `Challenge not found in CHALLENGE-SERVICE`. Le log Feign montre `<--- HTTP/1.1 404`.
+Rien n'est enregistré dans MS4, et ce 404 ne compte pas comme un échec pour le circuit breaker.
+
+#### 3. Même submissionId une deuxième fois → 409
+Renvoyer exactement la requête du scénario 1 → **409** `Points for SUBMISSION submission-12 have already been recorded`.
+Le total de l'élève ne change pas. (Autres 409 : challenge dont le `status` n'est pas `ACTIVE`, ou `targetPoints` absent / ≤ 0.)
+
+#### 4. MS2 arrêté → 503, puis circuit breaker ouvert
+1. Arrêter MS2, puis envoyer `POST /api/scoring/challenge-rewards` (ou `GET /api/scoring/challenges/1`)
+   → **503** `CHALLENGE-SERVICE unavailable, try again later` (jamais un 500).
+   Console : `CHALLENGE-SERVICE call failed for challenge 1 (...), fallback returns 503`
+   (`Connection refused` tant qu'Eureka liste encore MS2, puis `Load balancer does not contain an instance for the service CHALLENGE-SERVICE`)
+2. Rappeler au moins 5 fois : avec 50 % d'échecs sur la fenêtre, le circuit passe `OPEN`.
+   Les réponses 503 sont alors immédiates, **sans aucun log Feign** (MS2 n'est plus appelé) ; la cause logguée devient
+   `CallNotPermittedException: CircuitBreaker 'ChallengeClient#findById(Long)' is OPEN`
+3. Redémarrer MS2 : après 10 s le circuit passe `HALF_OPEN`, les 3 appels de test réussissent, il redevient `CLOSED`
+   et le scénario 1 fonctionne de nouveau (avec un nouveau `submissionId`)
+
+#### 5. Répartition de charge entre deux instances de MS2
+1. Lancer une deuxième instance de MS2 avec la variable d'environnement `PORT=8092`
+   (ou `mvn spring-boot:run -Dspring-boot.run.arguments=--server.port=8092`)
+2. Dashboard Eureka http://localhost:8761 : `CHALLENGE-SERVICE` a 2 instances, `challenge-service:8082` et `challenge-service:8092`
+3. Appeler plusieurs fois `GET /api/scoring/challenges/1` : la console MS4 alterne (Round Robin)
+   ```
+   LoadBalancer chose CHALLENGE-SERVICE -> 192.168.x.x:8082 (instance challenge-service:8082)
+   LoadBalancer chose CHALLENGE-SERVICE -> 192.168.x.x:8092 (instance challenge-service:8092)
+   ```
+   Le log Feign affiche toujours `http://CHALLENGE-SERVICE/...` : c'est le nom logique, l'instance réelle est donnée par
+   `LoadBalancedCallLogger` (`feignClient/`). Aucune URL n'a été modifiée dans MS4.
+4. Arrêter une des deux instances : après sa disparition d'Eureka, tous les appels partent vers l'autre, sans erreur
+
+#### 6. Asynchrone avec RabbitMQ
+Attention : les données de test de MS4 contiennent déjà `submission-1` à `submission-4`. Une soumission de MS2 avec
+l'id 1 à 4 serait donc ignorée comme « déjà comptée » : utiliser une soumission dont l'id est ≥ 5 (en créer plusieurs si besoin).
+
+1. RabbitMQ démarré, MS4 démarré : la console RabbitMQ (onglet *Queues*) montre `scoring.submission-approved`,
+   liée à l'exchange `eco.events` avec la clé `submission.approved`
+2. Créer une soumission dans MS2 pour l'élève 1 (100 points dans les données de test) :
+   `POST http://localhost:8082/api/challenges/1/submissions`
+   ```json
+   {"classId":1,"pupilId":1,"description":"No plastic all week"}
+   ```
+3. La valider : `PATCH http://localhost:8082/api/submissions/{id}/review?approved=true&teacherId=7`
+4. Console MS4 :
+   ```
+   Event submission.approved received: SubmissionApprovedEvent[submissionId=5, challengeId=1, classId=1, pupilId=1, teacherId=7, points=50, status=APPROVED]
+   Event processed: 50 points recorded for pupil 1 (submission 5, score entry 11)
+   ```
+5. `GET /api/scoring/score-entries?pupilId=1&sourceType=SUBMISSION` → nouvelle entrée `submission-5` de 50 points
+6. `GET /api/scoring/pupils/1/badges` → `ECO_FRIEND` attribué automatiquement (total 150) ;
+   `GET /api/scoring/pupils/1/score` → 150
+7. **Message en attente** : arrêter MS4, créer et valider une autre soumission dans MS2. Dans la console RabbitMQ, la file
+   `scoring.submission-approved` contient 1 message *Ready*. Redémarrer MS4 : le message est consommé au démarrage
+   (mêmes logs qu'à l'étape 4) et la file revient à 0
+8. **Pas de double paiement** : `POST /api/scoring/challenge-rewards` avec le même `submissionId` → 409 ;
+   un message reçu pour une soumission déjà payée en synchrone donne seulement
+   `Event already processed, nothing to do: ...` (log INFO, pas de boucle)
