@@ -21,12 +21,18 @@ import org.springframework.cloud.client.circuitbreaker.CircuitBreakerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import feign.FeignException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Locale;
 
 @Service
 public class SchoolClassService {
+
+    private static final Logger log = LoggerFactory.getLogger(SchoolClassService.class);
 
     private final SchoolClassRepository schoolClassRepository;
     private final SchoolRepository schoolRepository;
@@ -103,16 +109,12 @@ public class SchoolClassService {
         try {
             user = circuitBreakerFactory.create("user-service").run(() -> userClient.getUser(teacherId),
                     failure -> {
-                        if (failure instanceof FeignException feign && feign.status() == 404) {
-                            throw new ResourceNotFoundException("User " + teacherId + " was not found");
-                        }
-                        throw new ServiceUnavailableException("User service is unavailable", failure);
+                        log.error("Synchronous user-service lookup failed for teacher {}: {}",
+                                teacherId, failure.toString());
+                        throw translateUserServiceError(teacherId, failure);
                     });
         } catch (FeignException exception) {
-            if (exception.status() == 404) {
-                throw new ResourceNotFoundException("User " + teacherId + " was not found");
-            }
-            throw new ServiceUnavailableException("User service is unavailable", exception);
+            throw translateUserServiceError(teacherId, exception);
         }
         if (user.roles() == null || !user.roles().contains("TEACHER")) {
             throw new IllegalArgumentException("User " + teacherId + " is not a TEACHER");
@@ -120,6 +122,28 @@ public class SchoolClassService {
         schoolClass.setTeacherId(user.id());
         schoolClass.setTeacherEmail(user.email());
         return toResponse(schoolClass);
+    }
+
+    /**
+     * Translates a failed call to user-service: 404 = unknown user, 401/403 = the Keycloak token
+     * was refused (not a service outage), anything else (service down, timeout, circuit open) = 503.
+     */
+    private RuntimeException translateUserServiceError(String teacherId, Throwable failure) {
+        if (failure instanceof FeignException feign) {
+            switch (feign.status()) {
+                case 404:
+                    return new ResourceNotFoundException("User " + teacherId + " was not found");
+                case 401:
+                    return new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                            "User service rejected the Keycloak token", failure);
+                case 403:
+                    return new ResponseStatusException(HttpStatus.FORBIDDEN,
+                            "The Keycloak token is not allowed to validate this user", failure);
+                default:
+                    break;
+            }
+        }
+        return new ServiceUnavailableException("User service is unavailable", failure);
     }
 
     @Transactional(readOnly = true)

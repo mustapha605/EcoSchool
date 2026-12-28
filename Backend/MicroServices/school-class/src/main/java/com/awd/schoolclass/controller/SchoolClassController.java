@@ -38,7 +38,7 @@ public class SchoolClassController {
         this.schoolClassService = schoolClassService;
     }
 
-    @GetMapping("/schools/hello")
+    @GetMapping({"/schools/hello", "/school-class/hello"})
     @Operation(summary = "Hello endpoint used by the Eureka workshop")
     public ResponseEntity<Map<String, String>> hello() {
         return ResponseEntity.ok(Map.of("message", "hello I'm microservice school-class"));
