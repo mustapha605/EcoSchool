@@ -26,7 +26,7 @@ Scores, badges et classements de la plateforme EcoSchool.
 ```
 database/scoring_db.sql
 src/main/java/com/awd/scoring
-├── config/        OpenApiConfig
+├── config/        OpenApiConfig, RabbitConfig (exchange, queues + DLQ, JSON converter)
 ├── controller/    BadgeController, PupilBadgeController, ScoreEntryController, ScoringController,
 │                  ChallengeRewardController
 ├── dto/           records Request / Response, ChallengeDto
@@ -35,7 +35,7 @@ src/main/java/com/awd/scoring
 │                  ServiceUnavailableException
 ├── feignClient/   ChallengeClient (OpenFeign -> CHALLENGE-SERVICE), ChallengeClientFallbackFactory
 ├── mapper/        ScoringMapper (méthodes statiques entité <-> DTO)
-├── messaging/     RabbitConfig (queues + DLQ), SubmissionApprovedEvent / SubmissionApprovedListener,
+├── messaging/     SubmissionApprovedEvent / SubmissionApprovedListener,
 │                  QuizPassedEvent / QuizPassedListener (@RabbitListener)
 ├── repository/    BadgeRepository, PupilBadgeRepository, ScoreEntryRepository
 ├── service/       BadgeService, PupilBadgeService, ScoreEntryService, ChallengeRewardService
@@ -163,8 +163,8 @@ pas comme un échec du circuit), une réponse illisible reste un 502 ; tout le r
 Quand un enseignant valide une soumission (`PATCH /api/submissions/{id}/review?approved=true&teacherId=..` sur MS2),
 MS2 publie un `SubmissionReviewedEvent` sur l'exchange topic `eco.events` avec la clé `submission.approved`.
 
-Tout le code RabbitMQ est dans le package `messaging/` (même organisation que le cours, chapitre 7) :
-`RabbitConfig` (topologie), `SubmissionApprovedEvent` (l'événement), `SubmissionApprovedListener` (le consommateur).
+La configuration RabbitMQ est dans `config/RabbitConfig` (avec `OpenApiConfig`), les événements et les consommateurs
+dans `messaging/` : `SubmissionApprovedEvent` (l'événement), `SubmissionApprovedListener` (le consommateur).
 
 Règle du cours : **le producteur possède l'exchange, chaque consommateur possède SA queue**.
 MS2 publie sur `eco.events` sans savoir qui écoute ; MS4 déclare sa propre queue et sa dead-letter queue :

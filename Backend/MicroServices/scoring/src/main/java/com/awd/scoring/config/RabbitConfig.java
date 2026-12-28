@@ -1,4 +1,4 @@
-package com.awd.scoring.messaging;
+package com.awd.scoring.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.amqp.core.Binding;

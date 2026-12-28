@@ -1,5 +1,6 @@
 package com.awd.scoring.messaging;
 
+import com.awd.scoring.config.RabbitConfig;
 import com.awd.scoring.dto.ScoreEntryResponse;
 import com.awd.scoring.exception.ConflictException;
 import com.awd.scoring.mapper.ScoringMapper;
