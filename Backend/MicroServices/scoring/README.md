@@ -26,16 +26,16 @@ Scores, badges et classements de la plateforme EcoSchool.
 ```
 database/scoring_db.sql
 src/main/java/com/awd/scoring
-├── config/        OpenApiConfig, RabbitConfig
+├── config/        OpenApiConfig
 ├── controller/    BadgeController, PupilBadgeController, ScoreEntryController, ScoringController,
 │                  ChallengeRewardController
-├── dto/           records Request / Response, ChallengeDto, SubmissionApprovedEvent
+├── dto/           records Request / Response, ChallengeDto
 ├── entity/        Badge, PupilBadge, ScoreEntry, SourceType
 ├── exception/     GlobalExceptionHandler, ResourceNotFoundException, ConflictException, BadRequestException,
 │                  ServiceUnavailableException
 ├── feignClient/   ChallengeClient (OpenFeign -> CHALLENGE-SERVICE), ChallengeClientFallbackFactory
 ├── mapper/        ScoringMapper (méthodes statiques entité <-> DTO)
-├── messaging/     SubmissionApprovedListener (@RabbitListener)
+├── messaging/     RabbitConfig (queue + DLQ), SubmissionApprovedEvent, SubmissionApprovedListener (@RabbitListener)
 ├── repository/    BadgeRepository, PupilBadgeRepository, ScoreEntryRepository
 ├── service/       BadgeService, PupilBadgeService, ScoreEntryService, ChallengeRewardService
 └── ScoringApplication.java
@@ -162,15 +162,38 @@ pas comme un échec du circuit), une réponse illisible reste un 502 ; tout le r
 Quand un enseignant valide une soumission (`PATCH /api/submissions/{id}/review?approved=true&teacherId=..` sur MS2),
 MS2 publie un `SubmissionReviewedEvent` sur l'exchange topic `eco.events` avec la clé `submission.approved`.
 
-- `RabbitConfig` déclare l'exchange `eco.events` (même déclaration que MS2), la file durable `scoring.submission-approved`
-  et sa liaison avec la clé `submission.approved`
-- Le convertisseur JSON utilise `TypePrecedence.INFERRED` : l'en-tête `__TypeId__` de MS2
+Tout le code RabbitMQ est dans le package `messaging/` (même organisation que le cours, chapitre 7) :
+`RabbitConfig` (topologie), `SubmissionApprovedEvent` (l'événement), `SubmissionApprovedListener` (le consommateur).
+
+Règle du cours : **le producteur possède l'exchange, chaque consommateur possède SA queue**.
+MS2 publie sur `eco.events` sans savoir qui écoute ; MS4 déclare sa propre queue et sa dead-letter queue :
+
+```
+MS2 --publish--> [exchange topic "eco.events"]
+                       | binding "submission.approved"
+                       v
+             [queue "scoring.submission-approved"] --> SubmissionApprovedListener
+                       | message rejeté (sans requeue)
+                       v
+[exchange direct "eco.events.dlx"] --> [queue "scoring.submission-approved.dlq"]
+```
+
+- `RabbitConfig` déclare l'exchange `eco.events` (même déclaration que MS2), la queue durable
+  `scoring.submission-approved` (nom `<service>.<événement>`) liée avec la clé `submission.approved`,
+  et la dead-letter : exchange `eco.events.dlx` + queue `scoring.submission-approved.dlq`
+- Le convertisseur JSON (ObjectMapper de Spring Boot) utilise `TypePrecedence.INFERRED` : l'en-tête `__TypeId__` de MS2
   (`com.awd.challenge.dto.SubmissionReviewedEvent`, classe absente de MS4) est ignoré, le JSON est converti en
   `SubmissionApprovedEvent` (type du paramètre du listener)
-- `SubmissionApprovedListener` ignore (log) un événement sans `pupilId` / `classId` / `submissionId` ou sans points,
-  sinon il enregistre les points avec `ScoreEntryService.create`. Aucun appel Feign : l'événement contient déjà tout
-- Un 409 (`ConflictException`) = soumission déjà comptée (message reçu deux fois, ou déjà récompensée en synchrone) :
-  log `INFO`, l'exception n'est pas relancée, donc le message n'est pas renvoyé en boucle
+- `SubmissionApprovedListener` enregistre les points avec `ScoreEntryService.create`. Aucun appel Feign :
+  l'événement contient déjà tout (« event-carried state transfer »)
+- **Acquittement** (`default-requeue-rejected=false`, `prefetch=10`) :
+  - traitement réussi → `ack`, le message quitte la queue
+  - événement sans points → log `WARN` et `ack` (rien à payer, ce n'est pas une erreur)
+  - 409 (`ConflictException`) = soumission déjà comptée (message reçu deux fois, ou déjà récompensée en synchrone) :
+    idempotence, log `INFO` et `ack`
+  - événement invalide (`pupilId` / `classId` / `submissionId` absent), JSON illisible ou base de données arrêtée →
+    rejet **sans** requeue → le message part dans `scoring.submission-approved.dlq` (gardé pour analyse,
+    jamais renvoyé en boucle)
 
 **Pas de double paiement** : les deux scénarios utilisent le même `sourceId = submission-{submissionId}`
 (`ScoringMapper.toSubmissionScoreEntry`). Une soumission n'est payée qu'une fois, en synchrone ou en asynchrone.
@@ -181,17 +204,36 @@ MS2 publie un `SubmissionReviewedEvent` sur l'exchange topic `eco.events` avec l
 | Qui déclenche | Un client appelle MS4, MS4 appelle MS2 | MS2 publie un événement, MS4 le consomme |
 | MS2 doit être démarré | Oui, sinon 503 | Non : les messages attendent dans la file durable |
 | Réponse | Immédiate et enrichie (challenge + total) | Aucune réponse à l'émetteur |
-| Gestion des pannes | Timeouts + circuit breaker | File durable, traitement idempotent (409 ignoré) |
+| Gestion des pannes | Timeouts + circuit breaker | File durable, traitement idempotent (409 ignoré), dead-letter queue |
+
+### Installer RabbitMQ (avec la console web de gestion)
+- **Docker** (comme le cours) : à la racine du dépôt, `docker compose up -d rabbitmq`
+  (image `rabbitmq:3.13-management`, utilisateur `guest` / `guest`)
+- **Sans Docker, sous Windows** (scoop) :
+  ```
+  scoop bucket add extras
+  scoop install erlang rabbitmq
+  rabbitmq-plugins enable rabbitmq_management
+  rabbitmq-server
+  ```
+  Pour un démarrage automatique avec Windows (terminal administrateur) : `rabbitmq-service install` puis `rabbitmq-service start`
+- Console : http://localhost:15672 (`guest` / `guest`) : onglet **Exchanges** → `eco.events` (bindings),
+  onglet **Queues** → `scoring.submission-approved` et `scoring.submission-approved.dlq`
+
+Si une ancienne version de la queue `scoring.submission-approved` existe déjà sans dead-letter, MS4 ne peut pas la
+redéclarer (`PRECONDITION_FAILED - inequivalent arg 'x-dead-letter-exchange'`) : la supprimer une fois dans la console
+(onglet Queues → la queue → *Delete*) puis redémarrer MS4.
 
 ### Scénarios de test (Postman)
 Toutes les requêtes MS4 se font sur `http://localhost:8084/api/scoring/...` **ou** par la gateway sur
 `http://localhost:8080/api/scoring/...` (même chemin, route `lb://SCORING-SERVICE`).
 
-**Prérequis** : MySQL (script `database/scoring_db.sql` exécuté), RabbitMQ
-(`docker run -d --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:3-management`, console http://localhost:15672,
-`guest` / `guest`), Eureka (8761), MS1 school-class (MS2 vérifie la classe à chaque soumission), MS2 challenge (8082), MS4 (8084), gateway (8080).
+**Prérequis** : MySQL (script `database/scoring_db.sql` exécuté), RabbitMQ (voir *Installer RabbitMQ*, console
+http://localhost:15672, `guest` / `guest`), Eureka (8761), MS1 school-class (MS2 vérifie la classe à chaque soumission),
+MS2 challenge (8082), MS4 (8084), gateway (8080).
 Variables possibles : `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`.
-Attention : si RabbitMQ est arrêté, `/actuator/health` de MS4 passe à `DOWN` (composant `rabbit`), donc MS4 apparaît `DOWN` dans Eureka.
+RabbitMQ n'entre pas dans `/actuator/health` (`management.health.rabbit.enabled=false`) : s'il est arrêté, MS4 reste `UP`
+dans Eureka, l'API et le scénario synchrone fonctionnent, et le listener se reconnecte tout seul quand RabbitMQ revient.
 
 #### 1. Succès synchrone → 201
 1. Créer un challenge `ACTIVE` dans MS2 : `POST http://localhost:8082/api/challenges`
@@ -274,3 +316,8 @@ l'id 1 à 4 serait donc ignorée comme « déjà comptée » : utiliser une soum
 8. **Pas de double paiement** : `POST /api/scoring/challenge-rewards` avec le même `submissionId` → 409 ;
    un message reçu pour une soumission déjà payée en synchrone donne seulement
    `Event already processed, nothing to do: ...` (log INFO, pas de boucle)
+9. **Dead-letter queue** : dans la console RabbitMQ, onglet *Exchanges* → `eco.events` → *Publish message*,
+   routing key `submission.approved`, propriété `content_type` = `application/json`, payload `{"submissionId":99}`
+   (sans `pupilId` ni `classId`). Console MS4 : `Event submission.approved received: ...` puis l'erreur du rejet.
+   Onglet *Queues* : le message n'est pas revenu dans `scoring.submission-approved`, il est dans
+   `scoring.submission-approved.dlq` (*Get messages* pour le lire). Aucune entrée de score n'a été créée.
