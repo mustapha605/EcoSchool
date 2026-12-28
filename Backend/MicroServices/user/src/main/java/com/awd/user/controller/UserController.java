@@ -32,7 +32,7 @@ public class UserController {
     public Page<UserResponse> list(@RequestParam(required = false) UserRole role, @RequestParam(required = false) Long schoolId,
                                    @RequestParam(required = false) Long classId, Pageable pageable) { return users.getUsers(role, schoolId, classId, pageable); }
 
-    @GetMapping("/{id}") @PreAuthorize("hasRole('ADMIN') or @userSecurity.isOwner(#id, authentication)")
+    @GetMapping("/{id}") @PreAuthorize("hasAnyRole('ADMIN', 'SCHOOL_ADMIN') or @userSecurity.isOwner(#id, authentication)")
     @Operation(summary = "Get a profile (ADMIN or owner)")
     public UserResponse get(@PathVariable Long id) { return users.getUser(id); }
 
