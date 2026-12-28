@@ -29,6 +29,9 @@ import org.springframework.context.annotation.Configuration;
  *                          v
  *   [direct exchange "eco.events.dlx"] --> [queue "scoring.submission-approved.dlq"]
  *
+ * Same pattern for the quiz points of MS3: binding "quiz.passed" -> queue "scoring.quiz-passed"
+ * --> QuizPassedListener, rejected messages -> "scoring.quiz-passed.dlq".
+ *
  * All the declarations are idempotent: RabbitAdmin creates them at the first connection.
  */
 @Configuration
@@ -46,6 +49,11 @@ public class RabbitConfig {
     /** Dead-letter: where the rejected messages go (unreadable message, processing error). */
     public static final String DEAD_LETTER_EXCHANGE = "eco.events.dlx";
     public static final String DEAD_LETTER_QUEUE = QUEUE_SUBMISSION_APPROVED + ".dlq";
+
+    /** Second event consumed by MS4: a pupil passed a quiz of MS3. */
+    public static final String QUIZ_PASSED_ROUTING_KEY = "quiz.passed";
+    public static final String QUEUE_QUIZ_PASSED = "scoring.quiz-passed";
+    public static final String QUIZ_PASSED_DEAD_LETTER_QUEUE = QUEUE_QUIZ_PASSED + ".dlq";
 
     @Bean
     public TopicExchange ecoEventsExchange() {
@@ -79,6 +87,31 @@ public class RabbitConfig {
     @Bean
     public Binding submissionApprovedBinding(Queue submissionApprovedQueue, TopicExchange ecoEventsExchange) {
         return BindingBuilder.bind(submissionApprovedQueue).to(ecoEventsExchange).with(ROUTING_KEY);
+    }
+
+    // ---------- quiz.passed (MS3) : same pattern, its own queue and its own DLQ ----------
+
+    @Bean
+    public Queue quizPassedDeadLetterQueue() {
+        return QueueBuilder.durable(QUIZ_PASSED_DEAD_LETTER_QUEUE).build();
+    }
+
+    @Bean
+    public Binding quizPassedDeadLetterBinding(Queue quizPassedDeadLetterQueue, DirectExchange deadLetterExchange) {
+        return BindingBuilder.bind(quizPassedDeadLetterQueue).to(deadLetterExchange).with(QUEUE_QUIZ_PASSED);
+    }
+
+    @Bean
+    public Queue quizPassedQueue() {
+        return QueueBuilder.durable(QUEUE_QUIZ_PASSED)
+                .withArgument("x-dead-letter-exchange", DEAD_LETTER_EXCHANGE)
+                .withArgument("x-dead-letter-routing-key", QUEUE_QUIZ_PASSED)
+                .build();
+    }
+
+    @Bean
+    public Binding quizPassedBinding(Queue quizPassedQueue, TopicExchange ecoEventsExchange) {
+        return BindingBuilder.bind(quizPassedQueue).to(ecoEventsExchange).with(QUIZ_PASSED_ROUTING_KEY);
     }
 
     /**

@@ -35,7 +35,8 @@ src/main/java/com/awd/scoring
 │                  ServiceUnavailableException
 ├── feignClient/   ChallengeClient (OpenFeign -> CHALLENGE-SERVICE), ChallengeClientFallbackFactory
 ├── mapper/        ScoringMapper (méthodes statiques entité <-> DTO)
-├── messaging/     RabbitConfig (queue + DLQ), SubmissionApprovedEvent, SubmissionApprovedListener (@RabbitListener)
+├── messaging/     RabbitConfig (queues + DLQ), SubmissionApprovedEvent / SubmissionApprovedListener,
+│                  QuizPassedEvent / QuizPassedListener (@RabbitListener)
 ├── repository/    BadgeRepository, PupilBadgeRepository, ScoreEntryRepository
 ├── service/       BadgeService, PupilBadgeService, ScoreEntryService, ChallengeRewardService
 └── ScoringApplication.java
@@ -198,6 +199,26 @@ MS2 --publish--> [exchange topic "eco.events"]
 **Pas de double paiement** : les deux scénarios utilisent le même `sourceId = submission-{submissionId}`
 (`ScoringMapper.toSubmissionScoreEntry`). Une soumission n'est payée qu'une fois, en synchrone ou en asynchrone.
 
+### Événement `quiz.passed` de MS3 (quiz)
+Quand un élève réussit un quiz (`POST /api/quizzes/{id}/submit` sur MS3), MS3 publie sur `eco.events` avec la clé
+`quiz.passed` : `{"attemptId", "quizId", "pupilId", "classId", "points", "occurredAt"}`.
+MS4 applique exactement le même modèle que pour `submission.approved` :
+
+```
+MS3 --publish--> [exchange topic "eco.events"]
+                       | binding "quiz.passed"
+                       v
+             [queue "scoring.quiz-passed"] --> QuizPassedListener
+                       | message rejeté (sans requeue)
+                       v
+[exchange direct "eco.events.dlx"] --> [queue "scoring.quiz-passed.dlq"]
+```
+
+- `QuizPassedListener` enregistre `points` avec `sourceType = QUIZ` et `sourceId = quiz-attempt-{attemptId}`
+  (`ScoringMapper.toQuizScoreEntry`), puis les badges atteints sont attribués automatiquement
+- même tentative reçue deux fois → 409 → `ack` (idempotence) ; quiz sans points → `ack` ; événement sans
+  `pupilId` / `classId` / `attemptId` → DLQ `scoring.quiz-passed.dlq`
+
 ### Synchrone ou asynchrone ?
 | | OpenFeign (synchrone) | RabbitMQ (asynchrone) |
 |---|---|---|
@@ -321,3 +342,8 @@ l'id 1 à 4 serait donc ignorée comme « déjà comptée » : utiliser une soum
    (sans `pupilId` ni `classId`). Console MS4 : `Event submission.approved received: ...` puis l'erreur du rejet.
    Onglet *Queues* : le message n'est pas revenu dans `scoring.submission-approved`, il est dans
    `scoring.submission-approved.dlq` (*Get messages* pour le lire). Aucune entrée de score n'a été créée.
+10. **Points d'un quiz (`quiz.passed`)** : créer un quiz actif avec des points dans MS3 (`POST http://localhost:8083/api/quizzes`,
+    `"pointsAwarded":20` et une question avec une bonne réponse), puis `POST /api/quizzes/{id}/submit` avec
+    `{"pupilId":1,"answers":[{"questionId":..,"optionId":..}]}` (bonne réponse). Console MS4 :
+    `Event quiz.passed received: ...` puis `Event processed: 20 points recorded for pupil 1 (quiz .., attempt .., ...)`.
+    `GET /api/scoring/score-entries?pupilId=1&sourceType=QUIZ` → nouvelle entrée `quiz-attempt-{attemptId}`.
