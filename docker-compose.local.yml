@@ -1,0 +1,59 @@
+# Local run with jars already built on the host (like chapter 9: "mvn package" then the image runs target/*.jar).
+# Avoids downloading every Maven dependency again inside Docker on a slow connection.
+#
+#   1. build the jars:  mvn -DskipTests package   (in every Java service)
+#   2. start:           docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
+#
+# Every Java service uses the same small JRE image and mounts its own jar (read-only).
+
+x-java-service: &java-service
+  build: !reset null
+  image: eclipse-temurin:17-jre
+  working_dir: /app
+  command: ["java", "-jar", "/app/app.jar"]
+
+services:
+  eureka-server:
+    <<: *java-service
+    volumes:
+      - ./Backend/Infrastructure/eureka-server/target/eureka-server-0.0.1-SNAPSHOT.jar:/app/app.jar:ro
+
+  api-gateway:
+    <<: *java-service
+    volumes:
+      - ./Backend/Infrastructure/api-gateway/target/api-gateway-0.0.1-SNAPSHOT.jar:/app/app.jar:ro
+
+  config-server:
+    <<: *java-service
+    volumes:
+      - ./Backend/Infrastructure/config-server/target/config-server-0.0.1-SNAPSHOT.jar:/app/app.jar:ro
+
+  school-class-service:
+    <<: *java-service
+    volumes:
+      - ./Backend/MicroServices/school-class/target/school-class-0.0.1-SNAPSHOT.jar:/app/app.jar:ro
+
+  challenge-service:
+    <<: *java-service
+    volumes:
+      - ./Backend/MicroServices/challenge/target/challenge-0.0.1-SNAPSHOT.jar:/app/app.jar:ro
+
+  quiz-service:
+    <<: *java-service
+    volumes:
+      - ./Backend/MicroServices/quiz/target/quiz-0.0.1-SNAPSHOT.jar:/app/app.jar:ro
+
+  scoring-service:
+    <<: *java-service
+    volumes:
+      - ./Backend/MicroServices/scoring/target/scoring-service-1.0.0.jar:/app/app.jar:ro
+
+  notification-service:
+    <<: *java-service
+    volumes:
+      - ./Backend/MicroServices/notification/target/notification-service-1.0.0.jar:/app/app.jar:ro
+
+  user-service:
+    <<: *java-service
+    volumes:
+      - ./Backend/MicroServices/user/target/user-service-1.0.0.jar:/app/app.jar:ro
