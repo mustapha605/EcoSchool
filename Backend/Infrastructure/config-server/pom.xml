@@ -47,5 +47,14 @@
         </dependency>
     </dependencies>
 
+    <build>
+        <plugins>
+            <!-- Builds an executable jar (java -jar): required by the Dockerfile -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
 </project>
 
