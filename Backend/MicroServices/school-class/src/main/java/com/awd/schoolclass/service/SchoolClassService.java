@@ -102,12 +102,17 @@ public class SchoolClassService {
     }
 
     @Transactional
-    public ClassResponse assignTeacher(Long classId, String teacherId) {
+    public ClassResponse assignTeacher(Long classId, String teacherId, String authorization) {
         SchoolClass schoolClass = schoolClassRepository.findById(classId)
                 .orElseThrow(() -> new ResourceNotFoundException("Class " + classId + " was not found"));
+        // user-service identifies a profile by its numeric local id (GET /api/users/{id})
+        if (!teacherId.trim().matches("\\d+")) {
+            throw new IllegalArgumentException(
+                    "teacherId must be the numeric id of the profile in user-service, got: " + teacherId);
+        }
         UserResponse user;
         try {
-            user = circuitBreakerFactory.create("user-service").run(() -> userClient.getUser(teacherId),
+            user = circuitBreakerFactory.create("user-service").run(() -> userClient.getUser(authorization, teacherId),
                     failure -> {
                         log.error("Synchronous user-service lookup failed for teacher {}: {}",
                                 teacherId, failure.toString());
@@ -116,10 +121,14 @@ public class SchoolClassService {
         } catch (FeignException exception) {
             throw translateUserServiceError(teacherId, exception);
         }
-        if (user.roles() == null || !user.roles().contains("TEACHER")) {
-            throw new IllegalArgumentException("User " + teacherId + " is not a TEACHER");
+        // user-service returns ONE role ("ADMIN", "TEACHER" or "PUPIL"), not a list
+        if (!"TEACHER".equalsIgnoreCase(user.role())) {
+            throw new IllegalArgumentException("User " + teacherId + " is not a TEACHER (role: " + user.role() + ")");
         }
-        schoolClass.setTeacherId(user.id());
+        if (!user.active()) {
+            throw new IllegalArgumentException("User " + teacherId + " is deactivated");
+        }
+        schoolClass.setTeacherId(String.valueOf(user.id()));
         schoolClass.setTeacherEmail(user.email());
         return toResponse(schoolClass);
     }
