@@ -127,9 +127,13 @@ public class SchoolClassService {
     /**
      * Translates a failed call to user-service: 404 = unknown user, 401/403 = the Keycloak token
      * was refused (not a service outage), anything else (service down, timeout, circuit open) = 503.
+     * With spring.cloud.openfeign.circuitbreaker.enabled=true the Feign client is already wrapped in a
+     * circuit breaker without fallback: the FeignException arrives wrapped (NoFallbackAvailableException),
+     * so it is searched in the whole cause chain.
      */
     private RuntimeException translateUserServiceError(String teacherId, Throwable failure) {
-        if (failure instanceof FeignException feign) {
+        FeignException feign = findFeignException(failure);
+        if (feign != null) {
             switch (feign.status()) {
                 case 404:
                     return new ResourceNotFoundException("User " + teacherId + " was not found");
@@ -144,6 +148,17 @@ public class SchoolClassService {
             }
         }
         return new ServiceUnavailableException("User service is unavailable", failure);
+    }
+
+    private static FeignException findFeignException(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof FeignException feign) {
+                return feign;
+            }
+            current = current.getCause() == current ? null : current.getCause();
+        }
+        return null;
     }
 
     @Transactional(readOnly = true)
