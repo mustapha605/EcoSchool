@@ -3,6 +3,9 @@ package com.awd.quiz.entity;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 
+import java.util.ArrayList;
+import java.util.List;
+
 @Entity
 @Table(name = "questions")
 public class Question {
@@ -19,6 +22,9 @@ public class Question {
     @JsonIgnore
     private Quiz quiz;
 
+    @OneToMany(mappedBy = "question", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<AnswerOption> options = new ArrayList<>();
+
     public Question() {}
     public Question(String text, String explanation, Quiz quiz) {
         this.text = text;
@@ -34,4 +40,5 @@ public class Question {
     public void setExplanation(String explanation) { this.explanation = explanation; }
     public Quiz getQuiz() { return quiz; }
     public void setQuiz(Quiz quiz) { this.quiz = quiz; }
+    public List<AnswerOption> getOptions() { return options; }
 }

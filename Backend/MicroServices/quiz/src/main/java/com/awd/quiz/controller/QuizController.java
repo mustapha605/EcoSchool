@@ -2,6 +2,9 @@ package com.awd.quiz.controller;
 
 import com.awd.quiz.dto.QuizRequest;
 import com.awd.quiz.dto.QuizResponse;
+import com.awd.quiz.dto.QuizSubmitRequest;
+import com.awd.quiz.dto.QuizSubmitResponse;
+import com.awd.quiz.service.QuizAttemptService;
 import com.awd.quiz.service.QuizService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -24,9 +27,11 @@ import java.util.List;
 public class QuizController {
 
     private final QuizService quizService;
+    private final QuizAttemptService quizAttemptService;
 
-    public QuizController(QuizService quizService) {
+    public QuizController(QuizService quizService, QuizAttemptService quizAttemptService) {
         this.quizService = quizService;
+        this.quizAttemptService = quizAttemptService;
     }
 
     @GetMapping("/hello")
@@ -73,6 +78,29 @@ public class QuizController {
     public QuizResponse update(@Parameter(description = "Quiz id", example = "1") @PathVariable Long id,
                                @Valid @RequestBody QuizRequest request) {
         return quizService.update(id, request);
+    }
+
+    @PostMapping("/{id}/submit")
+    @Operation(summary = "Submit answers for a quiz",
+            description = "Verifies the pupil via school-class-service, grades answers, stores the attempt and emits quiz.passed if passed.")
+    @ApiResponse(responseCode = "201", description = "Attempt recorded")
+    @ApiResponse(responseCode = "400", description = "Invalid answers or quiz has no questions",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "Quiz or pupil not found",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "Pupil is inactive",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "503", description = "school-class-service is unavailable",
+            content = @Content(schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<QuizSubmitResponse> submit(
+            @Parameter(description = "Quiz id", example = "1") @PathVariable Long id,
+            @Valid @RequestBody QuizSubmitRequest request) {
+        QuizSubmitResponse response = quizAttemptService.submit(id, request);
+        URI location = ServletUriComponentsBuilder.fromCurrentContextPath()
+                .path("/api/attempts/{attemptId}")
+                .buildAndExpand(response.attemptId())
+                .toUri();
+        return ResponseEntity.created(location).body(response);
     }
 
     @DeleteMapping("/{id}")
