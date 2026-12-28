@@ -4,9 +4,7 @@ networks:
 
 volumes:
   school_mysql_data:
-  challenge_pg_data:
-  quiz_mongo_data:
-  scoring_pg_data:
+  scoring_mysql_data:
   tracking_mongo_data:
   rabbitmq_data:
 
@@ -21,17 +19,24 @@ services:
     networks:
       - eco-net
 
+  # Exposed on 8088: port 8080 is often already taken on Windows (Oracle XE, Tomcat...)
   api-gateway:
     build:
       context: ./Backend/Infrastructure/api-gateway
       dockerfile: Dockerfile
     container_name: eco-api-gateway
     ports:
-      - "8080:8080"
+      - "8088:8088"
     environment:
+      SERVER_PORT: 8088
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      # Same trick as user-service: issuer = what the browser/Postman sees, keys read inside Docker
+      KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/eco-school
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/eco-school/protocol/openid-connect/certs
     depends_on:
       - eureka-server
+      - keycloak
+    restart: on-failure
     networks:
       - eco-net
 
@@ -46,6 +51,7 @@ services:
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
     depends_on:
       - eureka-server
+    restart: on-failure
     networks:
       - eco-net
 
@@ -90,6 +96,7 @@ services:
 
   # ============================================================================
   # DATABASES PER SERVICE (Database-per-Service Pattern)
+  # challenge, quiz, user and notification use an in-memory H2 database (no container)
   # ============================================================================
 
   # DB MS1 : MySQL for School & Class Service
@@ -105,49 +112,32 @@ services:
       - school_mysql_data:/var/lib/mysql
     networks:
       - eco-net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
-  # DB MS2 : PostgreSQL for Challenge Service
-  challenge-db:
-    image: postgres:16
-    container_name: eco-challenge-db
-    ports:
-      - "5432:5432"
-    environment:
-      POSTGRES_DB: challenge_db
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: password
-    volumes:
-      - challenge_pg_data:/var/lib/postgresql/data
-    networks:
-      - eco-net
-
-  # DB MS3 : MongoDB for Quiz & Educational Content
-  quiz-db:
-    image: mongo:7.0
-    container_name: eco-quiz-db
-    ports:
-      - "27017:27017"
-    volumes:
-      - quiz_mongo_data:/data/db
-    networks:
-      - eco-net
-
-  # DB MS4 : PostgreSQL for Scoring & Leaderboards
+  # DB MS4 : MySQL for Scoring & Leaderboards (schema + test data from database/scoring_db.sql)
   scoring-db:
-    image: postgres:16
+    image: mysql:8.0
     container_name: eco-scoring-db
     ports:
-      - "5433:5432"
+      - "3308:3306"
     environment:
-      POSTGRES_DB: scoring_db
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: password
+      MYSQL_ROOT_PASSWORD: root
     volumes:
-      - scoring_pg_data:/var/lib/postgresql/data
+      - scoring_mysql_data:/var/lib/mysql
+      - ./Backend/MicroServices/scoring/database/scoring_db.sql:/docker-entrypoint-initdb.d/scoring_db.sql:ro
     networks:
       - eco-net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
-  # DB MS6 : MongoDB for measurable environmental impact
+  # DB MS7 : MongoDB for measurable environmental impact
   tracking-db:
     image: mongo:7.0
     container_name: eco-tracking-db
@@ -159,7 +149,7 @@ services:
       - eco-net
 
   # ============================================================================
-  # BUSINESS MICROSERVICES SKELETONS
+  # BUSINESS MICROSERVICES
   # ============================================================================
 
   # MS1: School-Class Service
@@ -171,19 +161,24 @@ services:
     ports:
       - "8081:8081"
     environment:
-      SPRING_DATASOURCE_URL: jdbc:mysql://school-db:3306/school_db?createDatabaseIfNotExist=true
+      SERVER_PORT: 8081
+      SPRING_DATASOURCE_URL: jdbc:mysql://school-db:3306/school_db?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true&useSSL=false
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: root
       RABBITMQ_HOST: rabbitmq
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
     depends_on:
-      - school-db
-      - rabbitmq
-      - eureka-server
+      school-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_started
+      eureka-server:
+        condition: service_started
+    restart: on-failure
     networks:
       - eco-net
 
-  # MS2: Challenge Service
+  # MS2: Challenge Service (H2 in memory)
   challenge-service:
     build:
       context: ./Backend/MicroServices/challenge
@@ -192,19 +187,17 @@ services:
     ports:
       - "8082:8082"
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://challenge-db:5432/challenge_db
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: password
+      SERVER_PORT: 8082
       RABBITMQ_HOST: rabbitmq
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
     depends_on:
-      - challenge-db
       - rabbitmq
       - eureka-server
+    restart: on-failure
     networks:
       - eco-net
 
-  # MS3: Quiz Service
+  # MS3: Quiz Service (H2 in memory)
   quiz-service:
     build:
       context: ./Backend/MicroServices/quiz
@@ -213,17 +206,17 @@ services:
     ports:
       - "8083:8083"
     environment:
-      SPRING_DATA_MONGODB_URI: mongodb://quiz-db:27017/quiz_db
+      SERVER_PORT: 8083
       RABBITMQ_HOST: rabbitmq
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
     depends_on:
-      - quiz-db
       - rabbitmq
       - eureka-server
+    restart: on-failure
     networks:
       - eco-net
 
-  # MS4: Scoring Service (Spring Boot)
+  # MS4: Scoring Service (Spring Boot + MySQL)
   scoring-service:
     build:
       context: ./Backend/MicroServices/scoring
@@ -232,12 +225,22 @@ services:
     ports:
       - "8084:8084"
     environment:
+      SERVER_PORT: 8084
+      DB_HOST: scoring-db
+      DB_PORT: 3306
+      DB_NAME: scoring_db
+      DB_USER: root
+      DB_PASSWORD: root
       RABBITMQ_HOST: rabbitmq
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
     depends_on:
-      - scoring-db
-      - rabbitmq
-      - eureka-server
+      scoring-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_started
+      eureka-server:
+        condition: service_started
+    restart: on-failure
     networks:
       - eco-net
 
@@ -250,11 +253,13 @@ services:
     ports:
       - "8085:8085"
     environment:
+      SERVER_PORT: 8085
       RABBITMQ_HOST: rabbitmq
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
     depends_on:
       - rabbitmq
       - eureka-server
+    restart: on-failure
     networks:
       - eco-net
 
@@ -267,13 +272,18 @@ services:
     ports:
       - "8086:8086"
     environment:
-      KEYCLOAK_ISSUER_URI: http://keycloak:8080/realms/eco-school
+      SERVER_PORT: 8086
+      # Tokens are requested from the host (http://localhost:8180): their "iss" claim is localhost:8180.
+      # The signing keys are downloaded inside the Docker network (keycloak:8080).
+      KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/eco-school
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/eco-school/protocol/openid-connect/certs
       RABBITMQ_HOST: rabbitmq
       EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
     depends_on:
       - keycloak
       - rabbitmq
       - eureka-server
+    restart: on-failure
     networks:
       - eco-net
 
@@ -296,5 +306,6 @@ services:
       - tracking-db
       - rabbitmq
       - eureka-server
+    restart: on-failure
     networks:
       - eco-net

@@ -2,8 +2,53 @@
   "realm": "eco-school",
   "enabled": true,
   "displayName": "Eco School",
-  "roles": { "realm": [ { "name": "PUPIL" }, { "name": "TEACHER" }, { "name": "SCHOOL_ADMIN" } ] },
+  "roles": { "realm": [ { "name": "PUPIL" }, { "name": "TEACHER" }, { "name": "SCHOOL_ADMIN" }, { "name": "ADMIN" } ] },
   "clients": [
-    { "clientId": "eco-school-web", "name": "Eco School Web", "enabled": true, "publicClient": true, "standardFlowEnabled": true, "redirectUris": ["http://localhost:4200/*", "http://localhost:3000/*"], "webOrigins": ["*"] }
+    {
+      "clientId": "eco-school-web",
+      "name": "Eco School Web",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "attributes": { "pkce.code.challenge.method": "S256" },
+      "redirectUris": [
+        "http://localhost:4200/*",
+        "http://localhost:3000/*",
+        "http://localhost:8088/*",
+        "http://localhost:8081/*",
+        "http://localhost:8082/*",
+        "http://localhost:8083/*",
+        "http://localhost:8084/*",
+        "http://localhost:8086/*"
+      ],
+      "webOrigins": ["*"]
+    }
+  ],
+  "users": [
+    {
+      "username": "admin1", "enabled": true, "emailVerified": true,
+      "firstName": "Admin", "lastName": "Plateforme", "email": "admin1@ecoschool.tn",
+      "realmRoles": ["ADMIN"],
+      "credentials": [ { "type": "password", "value": "test123", "temporary": false } ]
+    },
+    {
+      "username": "direction1", "enabled": true, "emailVerified": true,
+      "firstName": "Direction", "lastName": "Ecole", "email": "direction1@ecoschool.tn",
+      "realmRoles": ["SCHOOL_ADMIN"],
+      "credentials": [ { "type": "password", "value": "test123", "temporary": false } ]
+    },
+    {
+      "username": "prof1", "enabled": true, "emailVerified": true,
+      "firstName": "Amal", "lastName": "Prof", "email": "prof1@ecoschool.tn",
+      "realmRoles": ["TEACHER"],
+      "credentials": [ { "type": "password", "value": "test123", "temporary": false } ]
+    },
+    {
+      "username": "eleve1", "enabled": true, "emailVerified": true,
+      "firstName": "Sara", "lastName": "Eleve", "email": "eleve1@ecoschool.tn",
+      "realmRoles": ["PUPIL"],
+      "credentials": [ { "type": "password", "value": "test123", "temporary": false } ]
+    }
   ]
 }

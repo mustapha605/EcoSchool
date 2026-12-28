@@ -26,7 +26,7 @@ Scores, badges et classements de la plateforme EcoSchool.
 ```
 database/scoring_db.sql
 src/main/java/com/awd/scoring
-├── config/        OpenApiConfig
+├── config/        OpenApiConfig, RabbitConfig (exchange, queues + DLQ, JSON converter)
 ├── controller/    BadgeController, PupilBadgeController, ScoreEntryController, ScoringController,
 │                  ChallengeRewardController
 ├── dto/           records Request / Response, ChallengeDto
@@ -35,7 +35,8 @@ src/main/java/com/awd/scoring
 │                  ServiceUnavailableException
 ├── feignClient/   ChallengeClient (OpenFeign -> CHALLENGE-SERVICE), ChallengeClientFallbackFactory
 ├── mapper/        ScoringMapper (méthodes statiques entité <-> DTO)
-├── messaging/     RabbitConfig (queue + DLQ), SubmissionApprovedEvent, SubmissionApprovedListener (@RabbitListener)
+├── messaging/     SubmissionApprovedEvent / SubmissionApprovedListener,
+│                  QuizPassedEvent / QuizPassedListener (@RabbitListener)
 ├── repository/    BadgeRepository, PupilBadgeRepository, ScoreEntryRepository
 ├── service/       BadgeService, PupilBadgeService, ScoreEntryService, ChallengeRewardService
 └── ScoringApplication.java
@@ -162,8 +163,8 @@ pas comme un échec du circuit), une réponse illisible reste un 502 ; tout le r
 Quand un enseignant valide une soumission (`PATCH /api/submissions/{id}/review?approved=true&teacherId=..` sur MS2),
 MS2 publie un `SubmissionReviewedEvent` sur l'exchange topic `eco.events` avec la clé `submission.approved`.
 
-Tout le code RabbitMQ est dans le package `messaging/` (même organisation que le cours, chapitre 7) :
-`RabbitConfig` (topologie), `SubmissionApprovedEvent` (l'événement), `SubmissionApprovedListener` (le consommateur).
+La configuration RabbitMQ est dans `config/RabbitConfig` (avec `OpenApiConfig`), les événements et les consommateurs
+dans `messaging/` : `SubmissionApprovedEvent` (l'événement), `SubmissionApprovedListener` (le consommateur).
 
 Règle du cours : **le producteur possède l'exchange, chaque consommateur possède SA queue**.
 MS2 publie sur `eco.events` sans savoir qui écoute ; MS4 déclare sa propre queue et sa dead-letter queue :
@@ -197,6 +198,26 @@ MS2 --publish--> [exchange topic "eco.events"]
 
 **Pas de double paiement** : les deux scénarios utilisent le même `sourceId = submission-{submissionId}`
 (`ScoringMapper.toSubmissionScoreEntry`). Une soumission n'est payée qu'une fois, en synchrone ou en asynchrone.
+
+### Événement `quiz.passed` de MS3 (quiz)
+Quand un élève réussit un quiz (`POST /api/quizzes/{id}/submit` sur MS3), MS3 publie sur `eco.events` avec la clé
+`quiz.passed` : `{"attemptId", "quizId", "pupilId", "classId", "points", "occurredAt"}`.
+MS4 applique exactement le même modèle que pour `submission.approved` :
+
+```
+MS3 --publish--> [exchange topic "eco.events"]
+                       | binding "quiz.passed"
+                       v
+             [queue "scoring.quiz-passed"] --> QuizPassedListener
+                       | message rejeté (sans requeue)
+                       v
+[exchange direct "eco.events.dlx"] --> [queue "scoring.quiz-passed.dlq"]
+```
+
+- `QuizPassedListener` enregistre `points` avec `sourceType = QUIZ` et `sourceId = quiz-attempt-{attemptId}`
+  (`ScoringMapper.toQuizScoreEntry`), puis les badges atteints sont attribués automatiquement
+- même tentative reçue deux fois → 409 → `ack` (idempotence) ; quiz sans points → `ack` ; événement sans
+  `pupilId` / `classId` / `attemptId` → DLQ `scoring.quiz-passed.dlq`
 
 ### Synchrone ou asynchrone ?
 | | OpenFeign (synchrone) | RabbitMQ (asynchrone) |
@@ -321,3 +342,8 @@ l'id 1 à 4 serait donc ignorée comme « déjà comptée » : utiliser une soum
    (sans `pupilId` ni `classId`). Console MS4 : `Event submission.approved received: ...` puis l'erreur du rejet.
    Onglet *Queues* : le message n'est pas revenu dans `scoring.submission-approved`, il est dans
    `scoring.submission-approved.dlq` (*Get messages* pour le lire). Aucune entrée de score n'a été créée.
+10. **Points d'un quiz (`quiz.passed`)** : créer un quiz actif avec des points dans MS3 (`POST http://localhost:8083/api/quizzes`,
+    `"pointsAwarded":20` et une question avec une bonne réponse), puis `POST /api/quizzes/{id}/submit` avec
+    `{"pupilId":1,"answers":[{"questionId":..,"optionId":..}]}` (bonne réponse). Console MS4 :
+    `Event quiz.passed received: ...` puis `Event processed: 20 points recorded for pupil 1 (quiz .., attempt .., ...)`.
+    `GET /api/scoring/score-entries?pupilId=1&sourceType=QUIZ` → nouvelle entrée `quiz-attempt-{attemptId}`.

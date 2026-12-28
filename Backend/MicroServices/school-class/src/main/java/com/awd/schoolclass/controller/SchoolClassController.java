@@ -89,8 +89,12 @@ public class SchoolClassController {
     @PutMapping("/classes/{id}/teacher")
     @Operation(summary = "Assign a Keycloak teacher to a class")
     public ClassResponse assignTeacher(@PathVariable @Positive Long id,
-                                       @Valid @RequestBody AssignTeacherRequest request) {
-        return schoolClassService.assignTeacher(id, request.teacherId());
+                                       @Valid @RequestBody AssignTeacherRequest request,
+                                       // Keycloak token of the caller, forwarded to user-service
+                                       @io.swagger.v3.oas.annotations.Parameter(hidden = true)
+                                       @RequestHeader(value = org.springframework.http.HttpHeaders.AUTHORIZATION,
+                                               required = false) String authorization) {
+        return schoolClassService.assignTeacher(id, request.teacherId(), authorization);
     }
 
     @PostMapping("/classes/{id}/pupils")

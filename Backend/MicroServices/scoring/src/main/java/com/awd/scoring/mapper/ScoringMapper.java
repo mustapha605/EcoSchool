@@ -20,6 +20,9 @@ public final class ScoringMapper {
     /** sourceId of the points given for an approved MS2 submission: "submission-" + submissionId. */
     public static final String SUBMISSION_SOURCE_PREFIX = "submission-";
 
+    /** sourceId of the points given for a passed MS3 quiz: "quiz-attempt-" + attemptId. */
+    public static final String QUIZ_ATTEMPT_SOURCE_PREFIX = "quiz-attempt-";
+
     private ScoringMapper() {
     }
 
@@ -67,6 +70,16 @@ public final class ScoringMapper {
                                                            Long submissionId, Integer points) {
         return new ScoreEntryRequest(pupilId, classId, SourceType.SUBMISSION,
                 SUBMISSION_SOURCE_PREFIX + submissionId, points, null);
+    }
+
+    /**
+     * Points of a passed MS3 quiz (asynchronous scenario, event "quiz.passed").
+     * sourceId "quiz-attempt-{id}": one attempt is counted only once.
+     */
+    public static ScoreEntryRequest toQuizScoreEntry(String pupilId, String classId,
+                                                     Long attemptId, Integer points) {
+        return new ScoreEntryRequest(pupilId, classId, SourceType.QUIZ,
+                QUIZ_ATTEMPT_SOURCE_PREFIX + attemptId, points, null);
     }
 
     public static ScoreEntryResponse toResponse(ScoreEntry entry) {

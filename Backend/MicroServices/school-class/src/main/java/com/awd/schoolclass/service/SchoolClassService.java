@@ -102,12 +102,17 @@ public class SchoolClassService {
     }
 
     @Transactional
-    public ClassResponse assignTeacher(Long classId, String teacherId) {
+    public ClassResponse assignTeacher(Long classId, String teacherId, String authorization) {
         SchoolClass schoolClass = schoolClassRepository.findById(classId)
                 .orElseThrow(() -> new ResourceNotFoundException("Class " + classId + " was not found"));
+        // user-service identifies a profile by its numeric local id (GET /api/users/{id})
+        if (!teacherId.trim().matches("\\d+")) {
+            throw new IllegalArgumentException(
+                    "teacherId must be the numeric id of the profile in user-service, got: " + teacherId);
+        }
         UserResponse user;
         try {
-            user = circuitBreakerFactory.create("user-service").run(() -> userClient.getUser(teacherId),
+            user = circuitBreakerFactory.create("user-service").run(() -> userClient.getUser(authorization, teacherId),
                     failure -> {
                         log.error("Synchronous user-service lookup failed for teacher {}: {}",
                                 teacherId, failure.toString());
@@ -116,10 +121,14 @@ public class SchoolClassService {
         } catch (FeignException exception) {
             throw translateUserServiceError(teacherId, exception);
         }
-        if (user.roles() == null || !user.roles().contains("TEACHER")) {
-            throw new IllegalArgumentException("User " + teacherId + " is not a TEACHER");
+        // user-service returns ONE role ("ADMIN", "TEACHER" or "PUPIL"), not a list
+        if (!"TEACHER".equalsIgnoreCase(user.role())) {
+            throw new IllegalArgumentException("User " + teacherId + " is not a TEACHER (role: " + user.role() + ")");
         }
-        schoolClass.setTeacherId(user.id());
+        if (!user.active()) {
+            throw new IllegalArgumentException("User " + teacherId + " is deactivated");
+        }
+        schoolClass.setTeacherId(String.valueOf(user.id()));
         schoolClass.setTeacherEmail(user.email());
         return toResponse(schoolClass);
     }
@@ -127,9 +136,13 @@ public class SchoolClassService {
     /**
      * Translates a failed call to user-service: 404 = unknown user, 401/403 = the Keycloak token
      * was refused (not a service outage), anything else (service down, timeout, circuit open) = 503.
+     * With spring.cloud.openfeign.circuitbreaker.enabled=true the Feign client is already wrapped in a
+     * circuit breaker without fallback: the FeignException arrives wrapped (NoFallbackAvailableException),
+     * so it is searched in the whole cause chain.
      */
     private RuntimeException translateUserServiceError(String teacherId, Throwable failure) {
-        if (failure instanceof FeignException feign) {
+        FeignException feign = findFeignException(failure);
+        if (feign != null) {
             switch (feign.status()) {
                 case 404:
                     return new ResourceNotFoundException("User " + teacherId + " was not found");
@@ -144,6 +157,17 @@ public class SchoolClassService {
             }
         }
         return new ServiceUnavailableException("User service is unavailable", failure);
+    }
+
+    private static FeignException findFeignException(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof FeignException feign) {
+                return feign;
+            }
+            current = current.getCause() == current ? null : current.getCause();
+        }
+        return null;
     }
 
     @Transactional(readOnly = true)

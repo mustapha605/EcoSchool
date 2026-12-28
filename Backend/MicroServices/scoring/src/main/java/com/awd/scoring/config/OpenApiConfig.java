@@ -23,6 +23,5 @@ public class OpenApiConfig {
                                 + "MS2 (challenge) and MS3 (quiz) record points with POST /api/scoring/score-entries; "
                                 + "the badges reached by the pupil's new total are then awarded automatically. "
                                 + "Errors are returned in Problem Details format (400, 404, 409)."))
-                .servers(List.of(new Server().url("http://localhost:" + port).description("Local")));
-    }
+                .servers(List.of(new Server().url("/").description("Current host (direct or through the gateway)")));    }
 }
