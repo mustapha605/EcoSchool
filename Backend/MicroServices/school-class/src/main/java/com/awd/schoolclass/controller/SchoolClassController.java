@@ -4,6 +4,8 @@ import com.awd.schoolclass.entity.School;
 import com.awd.schoolclass.entity.SchoolClass;
 import com.awd.schoolclass.entity.Pupil;
 import com.awd.schoolclass.dto.PupilRequest;
+import com.awd.schoolclass.dto.CreateSchoolRequest;
+import com.awd.schoolclass.dto.CreateClassRequest;
 import com.awd.schoolclass.repository.SchoolClassRepository;
 import com.awd.schoolclass.repository.SchoolRepository;
 import com.awd.schoolclass.service.SchoolClassCommunicationService;
@@ -16,6 +18,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
@@ -50,8 +53,27 @@ public class SchoolClassController {
 
     @PostMapping("/schools")
     @Operation(summary = "Register a new school")
-    public ResponseEntity<School> createSchool(@RequestBody School school) {
-        return new ResponseEntity<>(schoolRepository.save(school), HttpStatus.CREATED);
+    public ResponseEntity<School> createSchool(@Valid @RequestBody CreateSchoolRequest request) {
+        School school = new School();
+        school.setName(request.name().trim());
+        school.setCity(request.city());
+        school.setPostalCode(request.postalCode());
+        school.setCountry(request.country());
+        school.setPrincipalEmail(request.principalEmail());
+        return ResponseEntity.status(HttpStatus.CREATED).body(schoolRepository.save(school));
+    }
+
+    @PostMapping("/schools/{schoolId}/classes")
+    @Operation(summary = "Create a classroom for a school")
+    public ResponseEntity<SchoolClass> createClass(@PathVariable Long schoolId,
+                                                   @Valid @RequestBody CreateClassRequest request) {
+        School school = schoolRepository.findById(schoolId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "School " + schoolId + " was not found"));
+
+        SchoolClass schoolClass = new SchoolClass(
+                request.name().trim(), request.gradeLevel().trim(), request.academicYear().trim(), school);
+        return ResponseEntity.status(HttpStatus.CREATED).body(classRepository.save(schoolClass));
     }
 
     @GetMapping("/classes")
